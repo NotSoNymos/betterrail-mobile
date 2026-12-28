@@ -272,7 +272,7 @@ private fun Pairing(vm: RailModel) {
             )
             SelectionContainer {
                 Text(
-                    "brremote invite viewer PROJECT_ID",
+                    "brremote invite developer PROJECT_ID",
                     Modifier.fillMaxWidth()
                         .padding(vertical = 20.dp)
                         .background(panel, soft)
@@ -675,10 +675,11 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                     Text("Стоп", color = MaterialTheme.colorScheme.error)
                 }
             }
-        if (vm.tab == 0 && vm.role == "developer")
+        if (vm.tab == 0 && vm.role == "developer" && !vm.directPrompts)
             Text(
                 if (vm.busy) "Подтвердите на ПК · brremote approve ID"
-                else "Отправка требует подтверждения на ПК",
+                else
+                    "Старый доступ · для прямой отправки обновите Remote и выдайте developer заново",
                 color = muted,
                 modifier = gutter,
             )
