@@ -86,6 +86,9 @@ internal fun plan(p: JSONObject): List<Line> = buildList {
     p.optJSONArray("groups")?.rows()?.forEach { items(it, it.optString("title", "Задачи")) }
 }
 
+internal fun hasDirectPrompts(caps: JSONObject): Boolean =
+    checkedRole(caps) == "developer" && caps.opt("directPrompts") == true
+
 internal fun checkedRole(caps: JSONObject): String {
     require(caps.opt("security") == 2 && caps.opt("allProjects") is Boolean)
     return caps.optString("role").also { require(it in listOf("viewer", "operator", "developer")) }
@@ -162,6 +165,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     var role by mutableStateOf("viewer")
         private set
 
+    var directPrompts by mutableStateOf(false)
+        private set
+
     var allProjects by mutableStateOf(false)
         private set
 
@@ -174,6 +180,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private fun reset() {
         online = false
         role = "viewer"
+        directPrompts = false
         allProjects = false
         refreshJob?.cancel()
         detail?.cancel()
@@ -298,6 +305,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         )
                         val caps = welcome.getJSONObject("data")
                         role = checkedRole(caps)
+                        directPrompts = hasDirectPrompts(caps)
                         allProjects = caps.getBoolean("allProjects")
                         online = true
                         connectionHint = "Переподключение…"

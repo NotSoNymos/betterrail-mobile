@@ -5,3 +5,5 @@ Standalone Android Gradle root. No imports from the web app, Node host or Bun wo
 RailModel.kt owns the session cache, RPC correlation, explicit mutations, reconnect and refresh. Reconnection reloads state and never resends writes. MainActivity.kt renders Compose panes, scanner and controls. The app speaks to BetterRail’s deploy/remote/mobile.mjs on an authorized PC via a relay that only forwards encrypted bytes. Changes to protocol or projection require a matching host test and mobile tests.
 
 R9.2 requires security=2, a known role and an explicit allProjects flag. The host enforces authorization. The app drops old unbound keys, checks the relay with the user, uses a five-minute auth-bound Keystore key, and closes the tunnel and clears chat state on stop or a four-minute lock. Android 10 uses the platform credential flow. Later versions support strong biometric or device credential. Test pairing, lock, revocation, expired keys and scanner return on a real device before production use.
+
+R9.2.1 shows the normal composer for developer grants with directPrompts=true. Older hosts and grants display the legacy approval notice. Reconnect never repeats a write.

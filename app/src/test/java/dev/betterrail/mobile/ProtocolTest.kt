@@ -21,6 +21,15 @@ class ProtocolTest {
             )) assertThrows(IllegalArgumentException::class.java) { checkedRole(caps) }
     }
 
+    @Test
+    fun directPromptsRequireExplicitDeveloperCapability() {
+        val caps = obj("security" to 2, "role" to "developer", "allProjects" to false)
+        assertFalse(hasDirectPrompts(caps))
+        assertFalse(hasDirectPrompts(caps.put("directPrompts", "true")))
+        assertTrue(hasDirectPrompts(caps.put("directPrompts", true)))
+        assertFalse(hasDirectPrompts(caps.put("role", "operator")))
+    }
+
     private val secret = "af".repeat(32)
 
     private fun qr(url: String, expires: Long = System.currentTimeMillis() + 59000L): String {
