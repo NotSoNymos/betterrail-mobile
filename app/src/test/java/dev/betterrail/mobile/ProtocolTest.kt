@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtocolTest {
+    @Test
+    fun requiresScopedHost() {
+        for (role in listOf("viewer", "operator", "developer")) assertEquals(
+            role,
+            checkedRole(obj("role" to role, "security" to 2, "allProjects" to false)),
+        )
+        for (caps in
+            listOf(
+                obj(),
+                obj("role" to "developer", "allProjects" to true),
+                obj("security" to 2, "role" to "unknown", "allProjects" to true),
+                obj("security" to 2, "role" to "operator", "allProjects" to "true"),
+            )) assertThrows(IllegalArgumentException::class.java) { checkedRole(caps) }
+    }
+
     private val secret = "af".repeat(32)
 
     private fun qr(url: String, expires: Long = System.currentTimeMillis() + 59000L): String {

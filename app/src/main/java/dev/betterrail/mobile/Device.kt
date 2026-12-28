@@ -11,8 +11,18 @@ import java.security.spec.ECGenParameterSpec
 import java.util.Date
 
 internal class Device(context: Context) {
-    private val prefs = context.getSharedPreferences("paired", Context.MODE_PRIVATE)
-    private val alias = "betterrail-device-v1"
+    private val prefs = context.getSharedPreferences("paired-v2", Context.MODE_PRIVATE)
+    private val alias = "betterrail-device-v2"
+
+    init {
+        val old = context.getSharedPreferences("paired", Context.MODE_PRIVATE)
+        val ks = store()
+        if (ks.containsAlias("betterrail-device-v1")) ks.deleteEntry("betterrail-device-v1")
+        if (old.contains("relay")) {
+            context.getSharedPreferences("groups", Context.MODE_PRIVATE).edit().clear().commit()
+            old.edit().clear().commit()
+        }
+    }
 
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -26,6 +36,19 @@ internal class Device(context: Context) {
                         alias,
                         KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
                     )
+                    .setUserAuthenticationRequired(true)
+                    .apply {
+                        if (android.os.Build.VERSION.SDK_INT >= 30)
+                            setUserAuthenticationParameters(
+                                300,
+                                KeyProperties.AUTH_BIOMETRIC_STRONG or
+                                    KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                            )
+                        else {
+                            @Suppress("DEPRECATION")
+                            setUserAuthenticationValidityDurationSeconds(300)
+                        }
+                    }
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                     .setDigests(
                         KeyProperties.DIGEST_SHA256,
