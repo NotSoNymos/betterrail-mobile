@@ -1,10 +1,15 @@
 package dev.betterrail.mobile
 
+import android.hardware.biometrics.BiometricManager.Authenticators
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -21,11 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
@@ -38,10 +43,128 @@ private val palette = listOf(mint, Color(0xFF98C6EB), Color(0xFFCAB2F0), gold, C
 private val soft = RoundedCornerShape(18.dp)
 private val gutter = Modifier.padding(horizontal = 18.dp)
 
+class SecureScanner : com.journeyapps.barcodescanner.CaptureActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
+        super.onCreate(savedInstanceState)
+    }
+}
+
 class MainActivity : ComponentActivity() {
+    private val vm by viewModels<RailModel>()
+    private var unlocked by mutableStateOf(false)
+    private var reason by mutableStateOf("")
+    private var auth: CancellationSignal? = null
+    private var invitation: String? = null
+    private val scanner = registerForActivityResult(ScanContract()) { invitation = it.contents }
+
+    fun scan(options: ScanOptions) {
+        scanner.launch(options.setCaptureActivity(SecureScanner::class.java))
+    }
+
+    private val credentials =
+        registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+        ) {
+            auth = null
+            if (it.resultCode == RESULT_OK) unlockNow() else invitation = null
+        }
+
+    private fun unlockNow() {
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
+        unlocked = true
+        reason = ""
+        window.decorView.removeCallbacks(timeout)
+        window.decorView.postDelayed(timeout, 240000)
+        consumeInvitation()
+    }
+
+    private val timeout = Runnable { lock() }
+
+    private fun lock() {
+        window.decorView.removeCallbacks(timeout)
+        unlocked = false
+        vm.lock()
+    }
+
+    override fun onStop() {
+        lock()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        auth?.cancel()
+        auth = null
+        super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (invitation != null && !unlocked) authenticate()
+        if (unlocked) consumeInvitation()
+    }
+
+    private fun consumeInvitation() {
+        val raw = invitation
+        invitation = null
+        if (raw != null) vm.preview(raw) else vm.unlock()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun authenticate() {
+        if (auth != null) return
+        val signal = CancellationSignal()
+        auth = signal
+        if (Build.VERSION.SDK_INT < 30) {
+            val intent =
+                getSystemService(android.app.KeyguardManager::class.java)
+                    .createConfirmDeviceCredentialIntent(
+                        "BetterRail",
+                        "Подтвердите блокировку экрана",
+                    )
+            if (intent != null) credentials.launch(intent)
+            else {
+                auth = null
+                reason = "Настройте PIN или пароль блокировки экрана"
+            }
+            return
+        }
+        val prompt =
+            BiometricPrompt.Builder(this)
+                .setTitle("Открыть BetterRail")
+                .setAllowedAuthenticators(
+                    Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL
+                )
+        prompt
+            .build()
+            .authenticate(
+                signal,
+                mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationError(code: Int, message: CharSequence) {
+                        if (auth !== signal) return
+                        auth = null
+                        reason = message.toString()
+                        invitation = null
+                    }
+
+                    override fun onAuthenticationSucceeded(
+                        result: BiometricPrompt.AuthenticationResult
+                    ) {
+                        if (auth !== signal) return
+                        auth = null
+                        unlockNow()
+                    }
+                },
+            )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
+        window.decorView.filterTouchesWhenObscured = true
         enableEdgeToEdge()
         setContent {
             MaterialTheme(
@@ -55,7 +178,23 @@ class MainActivity : ComponentActivity() {
                         surfaceVariant = panel,
                     )
             ) {
-                Surface(Modifier.fillMaxSize(), color = bg) { App(viewModel()) }
+                Surface(Modifier.fillMaxSize(), color = bg) {
+                    if (unlocked) App(vm)
+                    else
+                        Column(
+                            Modifier.fillMaxSize().padding(28.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("BetterRail", fontSize = 30.sp, color = mint)
+                            Text(
+                                reason,
+                                modifier = Modifier.padding(vertical = 18.dp),
+                                color = muted,
+                            )
+                            Button(onClick = ::authenticate) { Text("Разблокировать") }
+                        }
+                }
             }
         }
     }
@@ -92,10 +231,16 @@ private fun App(vm: RailModel) {
 
 @Composable
 private fun Pairing(vm: RailModel) {
-    val scanner =
-        rememberLauncherForActivityResult(ScanContract()) { result ->
-            result.contents?.let(vm::pair)
-        }
+    val activity = LocalContext.current as MainActivity
+    vm.confirmRelay?.let { domain ->
+        AlertDialog(
+            onDismissRequest = { vm.cancelPair() },
+            title = { Text("Доверяете этому серверу?") },
+            text = { Text("Сверьте адрес с настройками своего Relay.\n\n$domain") },
+            confirmButton = { TextButton(onClick = vm::confirmPair) { Text("Подключиться") } },
+            dismissButton = { TextButton(onClick = vm::cancelPair) { Text("Отмена") } },
+        )
+    }
     var manual by remember { mutableStateOf(false) }
     var raw by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(26.dp)) {
@@ -127,7 +272,7 @@ private fun Pairing(vm: RailModel) {
             )
             SelectionContainer {
                 Text(
-                    "node remote.mjs invite",
+                    "brremote invite viewer PROJECT_ID",
                     Modifier.fillMaxWidth()
                         .padding(vertical = 20.dp)
                         .background(panel, soft)
@@ -137,7 +282,7 @@ private fun Pairing(vm: RailModel) {
             }
             Button(
                 onClick = {
-                    scanner.launch(
+                    activity.scan(
                         ScanOptions()
                             .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                             .setPrompt("Наведите камеру на QR-код BetterRail")
@@ -159,7 +304,7 @@ private fun Pairing(vm: RailModel) {
                 )
                 TextButton(
                     onClick = {
-                        vm.pair(raw)
+                        vm.preview(raw)
                         raw = ""
                     }
                 ) {
@@ -209,9 +354,10 @@ private fun Inbox(vm: RailModel) {
             IconButton(onClick = { settings = true }) {
                 Icon(Icons.Default.Settings, "Подключение")
             }
-            FilledIconButton(onClick = { newChat = true }, enabled = vm.online && !vm.busy) {
-                Icon(Icons.Default.Add, "Новый чат")
-            }
+            if (vm.role == "developer")
+                FilledIconButton(onClick = { newChat = true }, enabled = vm.online && !vm.busy) {
+                    Icon(Icons.Default.Add, "Новый чат")
+                }
         }
         Spacer(Modifier.height(16.dp))
         OutlinedTextField(
@@ -323,16 +469,17 @@ private fun Inbox(vm: RailModel) {
             title = { Text("Где начать чат?") },
             text = {
                 LazyColumn {
-                    item {
-                        TextButton(
-                            onClick = {
-                                newChat = false
-                                vm.create(null)
+                    if (vm.allProjects)
+                        item {
+                            TextButton(
+                                onClick = {
+                                    newChat = false
+                                    vm.create(null)
+                                }
+                            ) {
+                                Text("Без проекта")
                             }
-                        ) {
-                            Text("Без проекта")
                         }
-                    }
                     items(vm.spaces.filterNot { it.loose }) { w ->
                         TextButton(
                             onClick = {
@@ -515,14 +662,27 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { vm.control(chat, false) }, enabled = vm.online && !vm.busy) {
+                TextButton(
+                    onClick = { vm.control(chat, false) },
+                    enabled = vm.online && vm.role != "viewer" && !vm.busy,
+                ) {
                     Text(if (chat.paused) "Продолжить" else "Пауза")
                 }
-                TextButton(onClick = { stop = true }, enabled = vm.online && !vm.busy) {
+                TextButton(
+                    onClick = { stop = true },
+                    enabled = vm.role != "viewer" && vm.online && !vm.busy,
+                ) {
                     Text("Стоп", color = MaterialTheme.colorScheme.error)
                 }
             }
-        if (vm.tab == 0)
+        if (vm.tab == 0 && vm.role == "developer")
+            Text(
+                if (vm.busy) "Подтвердите на ПК · brremote approve ID"
+                else "Отправка требует подтверждения на ПК",
+                color = muted,
+                modifier = gutter,
+            )
+        if (vm.tab == 0 && vm.role == "developer")
             Row(
                 Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
                     .fillMaxWidth()

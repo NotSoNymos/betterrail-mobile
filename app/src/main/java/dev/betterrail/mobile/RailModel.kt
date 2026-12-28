@@ -86,6 +86,11 @@ internal fun plan(p: JSONObject): List<Line> = buildList {
     p.optJSONArray("groups")?.rows()?.forEach { items(it, it.optString("title", "Задачи")) }
 }
 
+internal fun checkedRole(caps: JSONObject): String {
+    require(caps.opt("security") == 2 && caps.opt("allProjects") is Boolean)
+    return caps.optString("role").also { require(it in listOf("viewer", "operator", "developer")) }
+}
+
 internal class RailModel(app: Application) : AndroidViewModel(app) {
     private val device = Device(app)
     private val groups = app.getSharedPreferences("groups", Context.MODE_PRIVATE)
@@ -152,7 +157,46 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
 
     init {
         groups.all.forEach { (k, v) -> if (v is String) group[k] = v }
-        profile?.let { connect(it) }
+    }
+
+    var role by mutableStateOf("viewer")
+        private set
+
+    var allProjects by mutableStateOf(false)
+        private set
+
+    private var generation = 0
+
+    fun unlock() {
+        if (connection?.isActive != true) profile?.let { connect(it) }
+    }
+
+    private fun reset() {
+        online = false
+        role = "viewer"
+        allProjects = false
+        refreshJob?.cancel()
+        detail?.cancel()
+        pending.values.toList().forEach { it.completeExceptionally(IOException()) }
+        pending.clear()
+        history.clear()
+        drafts.clear()
+        chats = emptyList()
+        spaces = emptyList()
+        select(null)
+        error = null
+    }
+
+    fun lock() {
+        generation++
+        cancelPair()
+        connection?.cancel()
+        tunnel?.close()
+        tunnel = null
+        connection = null
+        pairing = false
+        pin = ""
+        reset()
     }
 
     fun assign(chat: Chat, label: String) {
@@ -161,13 +205,34 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         groups.edit().putString(chat.id, value).apply()
     }
 
-    fun pair(raw: String) {
+    private var invitation: Invitation? = null
+    var confirmRelay by mutableStateOf<String?>(null)
+        private set
+
+    fun cancelPair() {
+        invitation = null
+        confirmRelay = null
+    }
+
+    fun preview(raw: String) {
         if (pairing || profile != null) return
         val inv = runCatching { Invitation.parse(raw.trim()) }.getOrNull()
         if (inv == null) {
             error = "Код недействителен. Создайте новый на ПК."
             return
         }
+        invitation = inv
+        confirmRelay = inv.profile.relay
+    }
+
+    fun confirmPair() {
+        val inv = invitation ?: return
+        cancelPair()
+        if (inv.expires <= System.currentTimeMillis()) {
+            error = "Срок действия QR истёк"
+            return
+        }
+        val epoch = generation
         pairing = true
         connection =
             viewModelScope.launch {
@@ -180,7 +245,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         withContext(Dispatchers.IO) { link.connect(inv.profile, inv) }
                     } finally {
                         link.close()
-                        tunnel = null
+                        if (tunnel === link) tunnel = null
                     }
                     device.save(inv.profile)
                     profile = inv.profile
@@ -191,15 +256,16 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     error =
                         "Не удалось связать устройства. Проверьте адрес Relay, время и подтверждение на ПК."
                 } finally {
-                    pairing = false
-                    pin = ""
+                    if (epoch == generation) {
+                        pairing = false
+                        pin = ""
+                    }
                 }
             }
     }
 
     fun disconnect() {
-        connection?.cancel()
-        tunnel?.close()
+        lock()
         if (profile != null) {
             device.clear()
             profile = null
@@ -214,6 +280,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun connect(p: Profile) {
+        val epoch = generation
         connection =
             viewModelScope.launch {
                 var retry = 1000L
@@ -229,11 +296,14 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                             welcome.optString("channel") == "server.welcome" &&
                                 welcome.getJSONObject("data").getInt("protocolVersion") >= 151
                         )
+                        val caps = welcome.getJSONObject("data")
+                        role = checkedRole(caps)
+                        allProjects = caps.getBoolean("allProjects")
                         online = true
                         connectionHint = "Переподключение…"
                         retry = 1000
                         refresh()
-                        current?.let { loadPage() }
+
                         while (isActive) {
                             val msg = withContext(Dispatchers.IO) { link.receive() }
                             if (msg.has("id")) pending.remove(msg.optString("id"))?.complete(msg)
@@ -252,11 +322,11 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                                 else -> "Нет связи · повторяем подключение"
                             }
                     } finally {
-                        online = false
-                        tunnel?.close()
-                        tunnel = null
-                        pending.values.toList().forEach { it.completeExceptionally(IOException()) }
-                        pending.clear()
+                        if (epoch == generation) {
+                            tunnel?.close()
+                            tunnel = null
+                            reset()
+                        }
                     }
                     delay(retry)
                     retry = minOf(15000, retry * 2)
@@ -316,6 +386,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 link.send(obj("id" to key, "method" to method, "params" to params))
             }
             val result = withTimeout(40000) { reply.await() }
+            check(link === tunnel && online)
             if (!result.optBoolean("ok"))
                 throw RemoteError(result.optString("error", "Запрос отклонён").take(260))
             return result.opt("result") ?: JSONObject.NULL
@@ -388,7 +459,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                             .map { it.state(states[it.id]?.optJSONObject("state")) }
                             .sortedByDescending { it.updated }
                     current?.let { old ->
-                        chats.firstOrNull { it.id == old.id }?.let { current = it }
+                        chats.firstOrNull { it.id == old.id }?.let { current = it } ?: select(null)
                     }
                 } catch (e: Exception) {
                     report(e)
