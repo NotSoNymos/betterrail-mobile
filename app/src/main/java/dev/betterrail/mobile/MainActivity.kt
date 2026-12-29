@@ -248,14 +248,22 @@ private fun Pairing(vm: RailModel) {
         Text("BetterRail", color = mint, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(52.dp))
         Text(
-            if (vm.pairing) "Подтвердите\nподключение" else "Ваши чаты\nна телефоне",
+            when {
+                !vm.pairing -> "Ваши чаты\nна телефоне"
+                vm.pin.isBlank() -> "Подключение…"
+                else -> "Подтвердите\nподключение"
+            },
             fontSize = 37.sp,
             lineHeight = 42.sp,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(24.dp))
         if (vm.pairing) {
-            Text("Введите этот код в терминале на своём ПК.", color = muted)
+            Text(
+                if (vm.pin.isBlank()) "Устанавливаем защищённое соединение…"
+                else "Введите код в панели удалённого доступа на ПК.",
+                color = muted,
+            )
             Text(
                 vm.pin.chunked(4).joinToString("  "),
                 fontSize = 30.sp,
@@ -265,21 +273,18 @@ private fun Pairing(vm: RailModel) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             TextButton(onClick = vm::disconnect) { Text("Отменить") }
         } else {
+            vm.pairFailure?.let { failure ->
+                SelectionContainer {
+                    Text("Сопряжение прервано\n$failure", color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+                }
+            }
             Text(
-                "Откройте каталог Remote на компьютере и выполните команду. QR-код действует одну минуту.",
+                "На ПК откройте Настройки → Удалённый доступ → Подключить телефон. QR-код действует минуту.",
                 color = muted,
                 lineHeight = 24.sp,
             )
-            SelectionContainer {
-                Text(
-                    "brremote invite developer PROJECT_ID",
-                    Modifier.fillMaxWidth()
-                        .padding(vertical = 20.dp)
-                        .background(panel, soft)
-                        .padding(18.dp),
-                    color = mint,
-                )
-            }
+            Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
                     activity.scan(
