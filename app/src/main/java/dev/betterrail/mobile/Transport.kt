@@ -248,12 +248,14 @@ internal class Tunnel(private val http: OkHttpClient, private val identity: Iden
     fun send(json: JSONObject) {
         val bytes = json.toString().toByteArray()
         require(bytes.size in 1..262144)
-        output.writeInt(bytes.size)
-        output.write(bytes)
+        output.write(java.nio.ByteBuffer.allocate(4 + bytes.size).putInt(bytes.size).put(bytes).array())
         output.flush()
     }
 
+    @Volatile var live = false
+
     fun receive(): JSONObject {
+        if (live) session.soTimeout = 75000
         val count = input.readInt()
         session.soTimeout = 30000
         require(count in 1..16777216)
