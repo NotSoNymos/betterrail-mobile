@@ -52,6 +52,9 @@ internal data class Line(
     val text: String,
     val mine: Boolean = false,
     val done: Boolean = false,
+    val tool: Boolean = false,
+    val agent: Boolean = false,
+    val peer: String = "",
 )
 
 internal fun summary(s: JSONObject, w: Space): Chat {
@@ -113,6 +116,11 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private var detail: Job? = null
     private var refreshJob: Job? = null
     private val history = linkedMapOf<Pair<String, Int>, List<Line>>()
+    val expanded = mutableStateMapOf<Pair<String, String>, Boolean>()
+    fun toggle(chat: String, key: String) {
+        val id = chat to key
+        if (expanded.remove(id) == null) expanded[id] = true
+    }
     val group = mutableStateMapOf<String, String>()
     val drafts = mutableStateMapOf<String, String>()
     var profile by mutableStateOf(device.profile())
@@ -190,6 +198,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         pending.values.toList().forEach { it.completeExceptionally(IOException()) }
         pending.clear()
         history.clear()
+        expanded.clear()
         drafts.clear()
         chats = emptyList()
         spaces = emptyList()
@@ -295,6 +304,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
             group.clear()
             drafts.clear()
             history.clear()
+            expanded.clear()
             chats = emptyList()
             spaces = emptyList()
             select(null)
@@ -531,7 +541,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                                             "toolResult" -> it.optString("toolName", "Инструмент")
                                             else -> "Система"
                                         }
-                                    Line(label, it.optString("content"), role == "user")
+                                    Line(label, it.optString("content"), role == "user",
+                                        tool = role == "toolResult", agent = role == "assistant")
                                 }
                             }
                             1 -> plan(response as JSONObject)
@@ -543,13 +554,18 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                                         if (incoming) "$peer → сюда" else "Отсюда → $peer",
                                         it.optString("text"),
                                         !incoming,
+                                        peer = peer,
                                     )
                                 }
                         }
                     if (page == 0) partial = ""
                     items = result
                     history[chat.id to page] = result
-                    while (history.size > 8) history.remove(history.keys.first())
+                    while (history.size > 8) {
+                        val evicted = history.keys.first()
+                        history.remove(evicted)
+                        if (evicted.second == 0) expanded.keys.removeAll { it.first == evicted.first }
+                    }
                 } catch (e: Exception) {
                     report(e)
                 } finally {

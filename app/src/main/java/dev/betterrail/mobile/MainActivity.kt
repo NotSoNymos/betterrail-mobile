@@ -3,6 +3,14 @@ package dev.betterrail.mobile
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.launch
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.view.WindowManager
@@ -34,10 +42,10 @@ import androidx.compose.ui.unit.sp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 
-private val bg = Color(0xFF101313)
-private val panel = Color(0xFF1A1F1E)
-private val mint = Color(0xFFAFE0AC)
-private val muted = Color(0xFFA3AFAA)
+private val bg = Color(0xFF0C1118)
+private val panel = Color(0xFF171F2A)
+private val mint = Color(0xFF74E1BF)
+private val muted = Color(0xFFA4B3C5)
 private val gold = Color(0xFFEAC489)
 private val palette = listOf(mint, Color(0xFF98C6EB), Color(0xFFCAB2F0), gold, Color(0xFFE9A7AD))
 private val soft = RoundedCornerShape(18.dp)
@@ -173,27 +181,34 @@ class MainActivity : ComponentActivity() {
                         primary = mint,
                         background = bg,
                         surface = panel,
-                        onPrimary = Color(0xFF102210),
+                        onPrimary = Color(0xFF06271F),
                         onBackground = Color(0xFFF0F4EF),
                         surfaceVariant = panel,
+                        secondary = blue,
+                        secondaryContainer = Color(0xFF21413F),
+                        onSecondaryContainer = mint,
+                        surfaceContainerHigh = panel,
+                        onSurface = Color(0xFFE9EFF7),
+                        onSurfaceVariant = muted,
+                        outline = Color(0xFF425064),
                     )
             ) {
                 Surface(Modifier.fillMaxSize(), color = bg) {
                     if (unlocked) App(vm)
-                    else
-                        Column(
-                            Modifier.fillMaxSize().padding(28.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text("BetterRail", fontSize = 30.sp, color = mint)
-                            Text(
-                                reason,
-                                modifier = Modifier.padding(vertical = 18.dp),
-                                color = muted,
-                            )
-                            Button(onClick = ::authenticate) { Text("Разблокировать") }
+                    else Column(
+                        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(26.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Banner("BetterRail", "Доступ заблокирован")
+                        Spacer(Modifier.height(24.dp))
+                        Text(reason, color = muted)
+                        Spacer(Modifier.height(24.dp))
+                        Button(onClick = ::authenticate, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+                            Icon(Icons.Default.Lock, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Разблокировать")
                         }
+                    }
                 }
             }
         }
@@ -221,8 +236,8 @@ private fun App(vm: RailModel) {
                 if (wide) VerticalDivider(color = panel)
                 if (chat != null) key(chat.id) { Conversation(vm, chat) }
                 else if (wide)
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Выберите чат", color = muted)
+                    Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.widthIn(max = 420.dp)) { Banner("Выберите чат", "Сессии доступны слева") }
                     }
             }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
@@ -244,20 +259,14 @@ private fun Pairing(vm: RailModel) {
     var manual by remember { mutableStateOf(false) }
     var raw by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(26.dp)) {
-        Spacer(Modifier.height(38.dp))
-        Text("BetterRail", color = mint, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(52.dp))
-        Text(
-            when {
-                !vm.pairing -> "Ваши чаты\nна телефоне"
-                vm.pin.isBlank() -> "Подключение…"
-                else -> "Подтвердите\nподключение"
-            },
-            fontSize = 37.sp,
-            lineHeight = 42.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(24.dp))
+        Banner("BetterRail", if (vm.pairing) "Сопряжение" else "Удалённый доступ")
+        Spacer(Modifier.height(28.dp))
+        Text(when {
+            !vm.pairing -> "Подключите компьютер"
+            vm.pin.isBlank() -> "Подключение…"
+            else -> "Подтвердите подключение"
+        }, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(18.dp))
         if (vm.pairing) {
             Text(
                 if (vm.pin.isBlank()) "Устанавливаем защищённое соединение…"
@@ -279,11 +288,16 @@ private fun Pairing(vm: RailModel) {
                         modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
                 }
             }
-            Text(
-                "На ПК откройте Настройки → Удалённый доступ → Подключить телефон. QR-код действует минуту.",
-                color = muted,
-                lineHeight = 24.sp,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                listOf("Откройте настройки BetterRail на ПК и выберите «Удалённый доступ».",
+                    "Нажмите «Подключить телефон». Отсканируйте QR-код в течение минуты.",
+                    "Введите на ПК код с телефона.").forEachIndexed { i, label ->
+                    Row {
+                        BadgeLetter((i + 1).toString(), mint)
+                        Text(label, Modifier.padding(start = 12.dp), color = muted, lineHeight = 22.sp)
+                    }
+                }
+            }
             Spacer(Modifier.height(20.dp))
             Button(
                 onClick = {
@@ -326,32 +340,31 @@ private fun Pairing(vm: RailModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Inbox(vm: RailModel) {
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("") }
     var newChat by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var forget by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Chat?>(null) }
     val groups = vm.chats.mapNotNull { vm.group[it.id]?.takeIf(String::isNotBlank) }.distinct()
     val shown =
         vm.chats.filter { c ->
             val group = vm.group[c.id].orEmpty()
-            (filter.isEmpty() || filter == group || (filter == "\u0001" && c.running)) &&
+            (filter.isEmpty() || filter == group || (filter == "\u0002" && c.question) || (filter == "\u0001" && c.running)) &&
                 listOf(c.title, c.space.name, group).any { it.contains(query, true) }
         }
     Column(Modifier.fillMaxHeight().then(gutter)) {
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            BrandMark()
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).clickable { settings = true }) {
-                Text("Чаты", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (vm.online) "●  " + vm.profile?.relay?.removePrefix("wss://")
-                    else vm.connectionHint,
-                    color = if (vm.online) mint else gold,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                )
+                Text("BetterRail", fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (vm.online) "На связи" else vm.connectionHint,
+                    color = if (vm.online) mint else gold, fontSize = 12.sp, maxLines = 1)
             }
             IconButton(onClick = vm::refresh, enabled = vm.online && !vm.loading) {
                 Icon(Icons.Default.Refresh, "Обновить")
@@ -364,7 +377,7 @@ private fun Inbox(vm: RailModel) {
                     Icon(Icons.Default.Add, "Новый чат")
                 }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
         OutlinedTextField(
             query,
             { query = it },
@@ -383,15 +396,24 @@ private fun Inbox(vm: RailModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(vertical = 8.dp),
         ) {
-            items(listOf("", "\u0001") + groups) { g ->
+            items(listOf("", "\u0002", "\u0001") + groups) { g ->
                 FilterChip(
                     filter == g,
                     { filter = g },
+                    shape = CircleShape,
+                    leadingIcon = if (g.isEmpty()) null else ({
+                        Dot(when (g) {
+                            "\u0002" -> blue
+                            "\u0001" -> mint
+                            else -> palette[Math.floorMod(g.hashCode(), palette.size)]
+                        })
+                    }),
                     label = {
                         Text(
                             when (g) {
-                                "" -> "Все"
-                                "\u0001" -> "В работе"
+                                "" -> "Все  ${vm.chats.size}"
+                                "\u0002" -> "Ждут ответа  ${vm.chats.count { it.question }}"
+                                "\u0001" -> "В работе  ${vm.chats.count { it.running }}"
                                 else -> g
                             }
                         )
@@ -411,30 +433,23 @@ private fun Inbox(vm: RailModel) {
             items(shown, key = { it.id }) { c ->
                 val g = vm.group[c.id].orEmpty()
                 val tint =
-                    if (g.isEmpty()) muted else palette[Math.floorMod(g.hashCode(), palette.size)]
+                    palette[Math.floorMod(g.ifBlank { c.space.name }.hashCode(), palette.size)]
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(soft)
                         .background(
                             when {
                                 vm.current?.id == c.id -> tint.copy(alpha = .18f)
-                                g.isNotBlank() -> tint.copy(alpha = .065f)
-                                else -> Color.Transparent
+                                c.question -> Color(0xFF172A42)
+                                else -> panel
                             }
                         )
                         .clickable { vm.select(c) }
                         .padding(start = 12.dp, top = 13.dp, bottom = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(
-                        Modifier.size(9.dp)
-                            .background(
-                                if (c.paused || c.question) gold
-                                else if (c.running) mint else Color(0xFF444E4A),
-                                CircleShape,
-                            )
-                    )
-                    Spacer(Modifier.width(13.dp))
+                    BadgeLetter(g.ifBlank { c.space.name }.ifBlank { c.title }.take(1).uppercase(), tint)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             c.title,
@@ -442,24 +457,21 @@ private fun Inbox(vm: RailModel) {
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            listOf(
-                                    g,
-                                    c.space.name,
-                                    when {
-                                        c.paused -> "Пауза"
-                                        c.question -> "Ждёт ответа"
-                                        c.running -> "В работе"
-                                        else -> ""
-                                    },
-                                )
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · "),
-                            color = tint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 12.sp,
-                        )
+                        Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            val status = when {
+                                c.question -> "Ждёт ответа"
+                                c.paused -> "Пауза"
+                                c.running -> "В работе"
+                                else -> ""
+                            }
+                            if (status.isNotEmpty()) {
+                                val accent = if (c.question) blue else if (c.paused) gold else mint
+                                Dot(accent)
+                                Text(status, Modifier.padding(horizontal = 6.dp), color = accent, fontSize = 12.sp)
+                            }
+                            Text(listOf(g, c.space.name).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                                color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                        }
                     }
                     IconButton(onClick = { target = c }) {
                         Icon(Icons.Default.MoreVert, "Группа чата", tint = muted)
@@ -492,37 +504,49 @@ private fun Inbox(vm: RailModel) {
                                 vm.create(w)
                             }
                         ) {
-                            Text(w.name)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    BadgeLetter(w.name.take(1).uppercase(), blue)
+                                    Text(w.name, Modifier.padding(start = 12.dp))
+                                }
                         }
                     }
                 }
             },
             confirmButton = { TextButton(onClick = { newChat = false }) { Text("Закрыть") } },
         )
-    if (settings)
-        AlertDialog(
-            onDismissRequest = { settings = false },
-            title = { Text("Подключение") },
-            text = {
-                Text(
-                    vm.profile?.relay.orEmpty() +
-                        "\n\nКлюч ПК\n" +
-                        vm.profile?.pin?.chunked(8)?.joinToString(" ") +
-                        "\n\nОтключение удалит ключ телефона и локальные группы. На ПК отзовите доступ командой revoke."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        settings = false
-                        vm.disconnect()
-                    }
-                ) {
-                    Text("Забыть ПК", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { settings = false }) { Text("Закрыть") } },
-        )
+    if (settings) ModalBottomSheet(onDismissRequest = { settings = false }, containerColor = panel) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Banner("Подключение", if (vm.online) "На связи" else vm.connectionHint)
+            Text("Сервер Relay", color = muted, fontSize = 13.sp)
+            SelectionContainer { Text(vm.profile?.relay.orEmpty()) }
+            Text("Режим доступа", color = muted, fontSize = 13.sp)
+            Text(when(vm.role) {
+                "developer" -> "Разработчик"
+                "viewer" -> "Только просмотр"
+                else -> vm.role
+            })
+            Text("Отпечаток ключа ПК", color = muted, fontSize = 13.sp)
+            SelectionContainer {
+                Text(vm.profile?.pin.orEmpty().chunked(8).joinToString(" "),
+                    Modifier.fillMaxWidth().background(bg, soft).padding(14.dp),
+                    fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = blue)
+            }
+            TextButton(onClick = { forget = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Забыть ПК", color = MaterialTheme.colorScheme.error)
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+    if (forget) AlertDialog(
+        onDismissRequest = { forget = false },
+        title = { Text("Забыть компьютер?") },
+        text = { Text("С телефона удалятся ключ подключения и локальные группы. Отзовите доступ устройства и на ПК.") },
+        confirmButton = { TextButton(onClick = { forget = false; settings = false; vm.disconnect() }) {
+            Text("Забыть ПК", color = MaterialTheme.colorScheme.error)
+        } },
+        dismissButton = { TextButton(onClick = { forget = false }) { Text("Отмена") } },
+    )
     target?.let { c ->
         var label by remember { mutableStateOf(vm.group[c.id].orEmpty()) }
         AlertDialog(
@@ -537,7 +561,11 @@ private fun Inbox(vm: RailModel) {
                         singleLine = true,
                     )
                     LazyColumn {
-                        items(groups) { g -> TextButton(onClick = { label = g }) { Text(g) } }
+                        items(groups) { g -> TextButton(onClick = { label = g }, modifier = Modifier.fillMaxWidth()) {
+                            Dot(palette[Math.floorMod(g.hashCode(), palette.size)])
+                            Text(g, Modifier.weight(1f).padding(start = 12.dp))
+                            if (label == g) Icon(Icons.Default.Check, null)
+                        } }
                     }
                 }
             },
@@ -595,7 +623,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                     }
                 Text(
                     listOf(status, chat.model).filter { it.isNotBlank() }.joinToString(" · "),
-                    color = if (!vm.online || chat.paused) gold else mint,
+                    color = if (!vm.online) gold else if (chat.question) blue else if (chat.paused) gold else mint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 12.sp,
@@ -611,11 +639,11 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                 .background(panel, soft)
                 .padding(4.dp)
         ) {
-            listOf("Чат", "TODO", "Intercom").forEachIndexed { i, title ->
+            listOf("Чат", "Задачи", "Intercom").forEachIndexed { i, title ->
                 Box(
                     Modifier.weight(1f)
                         .clip(soft)
-                        .background(if (i == vm.tab) mint.copy(alpha = .14f) else panel)
+                        .background(if (i == vm.tab) Color(0xFF264740) else panel)
                         .clickable { if (vm.tab != i) vm.select(chat, i) }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center,
@@ -624,11 +652,44 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                 }
             }
         }
-        val lines = vm.items
+        val all = vm.items
+        var peer by remember { mutableStateOf("") }
+        val peers = remember(all, vm.tab) {
+            if (vm.tab == 2) all.map { it.peer }.distinct().filter { it.isNotBlank() } else emptyList()
+        }
+        val activePeer = peer.takeIf { it in peers }.orEmpty()
+        if (peers.isNotEmpty()) LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(listOf("") + peers) { name ->
+                FilterChip(selected = name == activePeer, onClick = { peer = name },
+                    shape = CircleShape, label = {
+                        Text(if (name.isEmpty()) "Все сессии" else name,
+                            Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    })
+            }
+        }
+        val lines = remember(all, activePeer) {
+            if (activePeer.isEmpty()) all else all.filter { it.peer == activePeer }
+        }
         val partial = vm.partial
-        val state = key(vm.tab) { rememberLazyListState() }
+        val state = key(vm.tab, activePeer) { rememberLazyListState() }
         val reverse = vm.tab != 1
-        val display = remember(lines, reverse) { if (reverse) lines.asReversed() else lines }
+        val display = remember(lines, reverse) {
+            val rows = timeline(lines)
+            if (reverse) rows.asReversed() else rows
+        }
+        val scope = rememberCoroutineScope()
+        if (vm.tab == 1 && lines.isNotEmpty()) {
+            val done = lines.count { it.done }
+            Column(Modifier.fillMaxWidth().padding(18.dp, 12.dp)) {
+                Text("Выполнено $done из ${lines.size}", color = mint, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(progress = { done.toFloat() / lines.size },
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape), trackColor = panel)
+            }
+        }
         if (lines.isEmpty() && partial.isBlank())
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (vm.detailLoading) CircularProgressIndicator()
@@ -642,19 +703,66 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                         color = muted,
                     )
             }
-        else
+        else Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 state = state,
                 reverseLayout = reverse,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (partial.isNotBlank()) item { Message(Line("Агент", partial)) }
-                items(display) { line -> Message(line) }
+                display.forEach { entry ->
+                    if (entry.steps.isEmpty()) {
+                        item(key = entry.key) {
+                            when (vm.tab) {
+                                1 -> Task(entry.line)
+                                2 -> Exchange(entry.line)
+                                else -> Message(entry.line)
+                            }
+                        }
+                    } else {
+                        val open = vm.expanded[chat.id to entry.key] == true
+                        // Reverse layout places the first item at the bottom.
+                        if (open && entry.steps.size > 4) item(key = entry.key + "/end") {
+                            TextButton(onClick = { vm.toggle(chat.id, entry.key) }) {
+                                Icon(Icons.Default.KeyboardArrowUp, null)
+                                Text("Свернуть шаги")
+                            }
+                        }
+                        if (open) items(entry.steps.size, key = { "${entry.key}/${entry.steps.lastIndex - it}" }) { index ->
+                            val n = entry.steps.lastIndex - index
+                            val id = "${entry.key}/$n"
+                            val line = entry.steps[n]
+                            val show = vm.expanded[chat.id to id] == true
+                            Column(Modifier.fillMaxWidth().padding(start = 12.dp)
+                                .background(panel, soft)) {
+                                Fold("${n + 1}.  " + line.label, show, blue) { vm.toggle(chat.id, id) }
+                                if (show) SelectionContainer {
+                                    Text(line.text, Modifier.padding(14.dp, 0.dp, 14.dp, 14.dp),
+                                        fontSize = 13.sp, lineHeight = 19.sp, fontFamily = FontFamily.Monospace)
+                                }
+                            }
+                        }
+                        item(key = entry.key) {
+                            val names = entry.steps.groupingBy { it.label }.eachCount().map { (name, count) ->
+                                if (count > 1) "$name ×$count" else name
+                            }
+                            val label = stepCount(entry.steps.size) + "  ·  " + names.joinToString(", ", limit = 3)
+                            Fold(label, open, mint) { vm.toggle(chat.id, entry.key) }
+                        }
+                    }
+                }
                 if (vm.tab == 0 && lines.size >= 500)
                     item { Text("Последние 500 сообщений", color = muted, fontSize = 12.sp) }
             }
+            val scrolled by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 250 } }
+            if (reverse && scrolled) FilledTonalIconButton(
+                onClick = { scope.launch { state.animateScrollToItem(0) } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
+                Icon(Icons.Default.KeyboardArrowDown, "К последнему сообщению")
+            }
+        }
         if (chat.running || chat.paused)
             Row(
                 Modifier.fillMaxWidth().then(gutter),
@@ -702,7 +810,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                     onValueChange = { vm.drafts[chat.id] = it.take(32000) },
                     maxLines = 6,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (chat.running) "В очередь…" else "Сообщение…") },
+                    placeholder = { Text(if (chat.running) "Добавить в очередь…" else "Написать агенту…") },
                     colors =
                         TextFieldDefaults.colors(
                             focusedContainerColor = Color.Transparent,
@@ -744,28 +852,137 @@ private fun Message(line: Line) {
         Modifier.fillMaxWidth(),
         horizontalAlignment = if (line.mine) Alignment.End else Alignment.Start,
     ) {
-        Text(
-            if (line.done) "✓  " + line.label else line.label,
-            color = if (line.mine || line.done) mint else muted,
-            fontSize = 12.sp,
-        )
+        if (!line.mine || line.label != "Вы") Row(verticalAlignment = Alignment.CenterVertically) {
+            if (line.agent || line.label == "Агент") BrandMark(22)
+            Text(line.label, Modifier.padding(horizontal = 6.dp), color = if (line.mine) mint else blue,
+                fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        }
         Spacer(Modifier.height(4.dp))
         SelectionContainer {
             val shape =
                 if (line.mine)
                     Modifier.padding(start = 24.dp)
                         .background(
-                            Color(0xFF223829),
+                            Color(0xFF193D39),
                             RoundedCornerShape(16.dp, 4.dp, 16.dp, 16.dp),
                         )
                         .padding(12.dp)
-                else Modifier
+                else if (line.agent || line.label == "Агент") Modifier
+                else Modifier.background(panel, soft).padding(12.dp)
             Text(
                 line.text,
                 shape,
                 lineHeight = 23.sp,
                 color = if (line.done) muted else MaterialTheme.colorScheme.onBackground,
             )
+        }
+    }
+}
+
+private val blue = Color(0xFF90BFFF)
+
+@Composable
+private fun Dot(tint: Color) {
+    Box(Modifier.size(7.dp).background(tint, CircleShape))
+}
+
+@Composable
+private fun BadgeLetter(label: String, tint: Color) {
+    Box(Modifier.size(38.dp).background(tint.copy(alpha = .12f), RoundedCornerShape(13.dp)),
+        contentAlignment = Alignment.Center) {
+        Text(label, color = tint, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun BrandMark(side: Int = 36) {
+    Canvas(Modifier.size(side.dp).background(mint, RoundedCornerShape(32))) {
+        val u = size.width / 10f
+        val path = Path().apply {
+            moveTo(3*u, 2.5f*u)
+            lineTo(3*u, 7.5f*u)
+            moveTo(3*u, 6*u)
+            cubicTo(3*u, 4*u, 7*u, 6*u, 7*u, 2.5f*u)
+        }
+        drawPath(path, bg, style = Stroke(.72f*u))
+        for (pt in listOf(Offset(3*u,2.5f*u),Offset(3*u,7.5f*u),Offset(7*u,2.5f*u)))
+            drawCircle(bg, .95f*u, pt)
+    }
+}
+
+@Composable
+private fun Banner(title: String, sub: String) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(Brush.linearGradient(listOf(Color(0xFF203347), Color(0xFF123831))))) {
+        Canvas(Modifier.matchParentSize()) {
+            val w = size.width
+            val h = size.height
+            for (i in 0..2) {
+                val y = h * (.22f + i * .17f)
+                val route = Path().apply {
+                    moveTo(.54f*w, h+5)
+                    cubicTo(.72f*w, h, .67f*w, y, .87f*w, y)
+                    lineTo(w, y)
+                }
+                drawPath(route, if (i == 1) mint else blue.copy(alpha=.45f),
+                    style = Stroke(1.5.dp.toPx()))
+                drawCircle(if (i == 1) mint else blue, 4.dp.toPx(), Offset(.87f*w, y))
+            }
+        }
+        Column(Modifier.padding(20.dp)) {
+            BrandMark()
+            Spacer(Modifier.height(16.dp))
+            Text(title, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text(sub, color = mint, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun Fold(label: String, open: Boolean, tint: Color, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(soft).background(tint.copy(alpha = .07f))
+        .semantics { stateDescription = if (open) "Развёрнуто" else "Свёрнуто" }
+        .clickable(onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Dot(tint)
+        Text(label, Modifier.weight(1f).padding(horizontal = 10.dp), color = tint, fontSize = 13.sp,
+            lineHeight = 19.sp, maxLines = if (open) 5 else 1, overflow = TextOverflow.Ellipsis)
+        Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = tint)
+    }
+}
+
+@Composable
+private fun Task(line: Line) {
+    val tint = if (line.done) mint else if (line.label.endsWith("· В работе")) gold else muted
+    Row(Modifier.fillMaxWidth().background(panel, soft).padding(14.dp)) {
+        Box(Modifier.size(22.dp).border(1.dp, tint, CircleShape), contentAlignment = Alignment.Center) {
+            if (line.done) Icon(Icons.Default.Check, "Завершено", Modifier.size(16.dp), tint = mint)
+            else if (tint == gold) Dot(gold)
+        }
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(line.label, color = tint, fontSize = 12.sp)
+            SelectionContainer { Text(line.text, color = if (line.done) muted else MaterialTheme.colorScheme.onSurface) }
+        }
+    }
+}
+
+@Composable
+private fun Exchange(line: Line) {
+    val tint = if (line.mine) mint else blue
+    Column(Modifier.fillMaxWidth(),
+        horizontalAlignment = if (line.mine) Alignment.End else Alignment.Start) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Dot(tint)
+            Text(line.label, Modifier.padding(start = 7.dp), color = tint,
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(6.dp))
+        SelectionContainer {
+            Text(line.text, Modifier.fillMaxWidth(.93f)
+                .background(tint.copy(alpha = .11f),
+                    if (line.mine) RoundedCornerShape(18.dp, 4.dp, 18.dp, 18.dp)
+                    else RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                .padding(14.dp), lineHeight = 23.sp)
         }
     }
 }
