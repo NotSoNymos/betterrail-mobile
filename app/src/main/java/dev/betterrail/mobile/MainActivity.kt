@@ -680,7 +680,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                 val status =
                     when {
                         !vm.online -> "Переподключение…"
-                        chat.question -> "Ожидает ответа на ПК"
+                        chat.question -> if (vm.ask != null) "Ожидает ответа" else "Ожидает ответа на ПК"
                         chat.paused -> "На паузе"
                         chat.running -> "Агент работает"
                         else -> chat.space.name
@@ -860,7 +860,8 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                 color = muted,
                 modifier = gutter,
             )
-        if (vm.tab == 0 && vm.role == "developer")
+        if (vm.tab == 0 && vm.role == "developer") ChatActions(vm, chat)
+        if (vm.tab == 0 && vm.role == "developer" && !chat.question)
             Row(
                 Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
                     .fillMaxWidth()
@@ -1038,4 +1039,117 @@ private fun Exchange(line: Line) {
                 .padding(14.dp), lineHeight = 23.sp)
         }
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatActions(vm: RailModel, chat: Chat) {
+    val form = vm.ask
+    val enabled = vm.online && !vm.busy
+    if (form != null && form.id == chat.callId) key(chat.id, form) {
+        var open by remember { mutableStateOf(false) }
+        val picks = remember { form.questions.map { Pick() }.toMutableStateList() }
+        TextButton(shape = soft, enabled = enabled, onClick = { open = true },
+            modifier = Modifier.fillMaxWidth().then(gutter).background(panel, soft)) {
+            Icon(Icons.Default.Info, null, tint = blue)
+            Spacer(Modifier.width(10.dp))
+            Text(form.questions.first().text, Modifier.weight(1f), color = blue, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+            Text("Ответить")
+        }
+        if (open) androidx.compose.ui.window.Dialog(
+            onDismissRequest = { open = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
+                securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn),
+        ) {
+            var skip by remember { mutableStateOf(false) }
+            Column(Modifier.fillMaxSize().background(bg).safeDrawingPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().background(panel).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { open = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
+                    Text("Вопросы агента", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Text("${picks.indices.count { picks[it].valid(form.questions[it]) }} / ${picks.size}", color = mint)
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    form.questions.forEachIndexed { index, q ->
+                        QuestionEditor(index, q, picks[index]) { picks[index] = it }
+                        HorizontalDivider()
+                    }
+                }
+                vm.error?.let { Text(it, gutter, color = gold) }
+                Row(Modifier.fillMaxWidth().background(panel).padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(shape = soft, onClick = { skip = !skip }, enabled = enabled) {
+                        Text(if (skip) "Назад" else "Пропустить")
+                    }
+                    Button(shape = soft, enabled = enabled && (skip || picks.indices.all { picks[it].valid(form.questions[it]) }),
+                        onClick = { vm.answer(chat, form, picks.toList(), skip) }) {
+                        Text(if (skip) "Пропустить всё?" else "Отправить")
+                    }
+                }
+            }
+        }
+    }
+    if (!chat.active && vm.suggestions.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Следующие шаги · удерживайте для правки", color = muted, fontSize = 12.sp)
+            vm.suggestions.forEach { step ->
+                Row(Modifier.fillMaxWidth().background(panel, soft).combinedClickable(
+                    enabled = enabled, onClick = { vm.send(chat, step) },
+                    onLongClickLabel = "Добавить в черновик",
+                    onLongClick = {
+                        val draft = vm.drafts[chat.id].orEmpty()
+                        val merged = if (draft.isBlank()) step else draft + "\n" + step
+                        if (merged.length <= 32000) vm.drafts[chat.id] = merged
+                        else vm.error = "Черновик слишком длинный"
+                    }).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(step, Modifier.weight(1f), color = mint)
+                    Icon(Icons.AutoMirrored.Filled.Send, null, tint = mint, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestionEditor(index: Int, q: Question, pick: Pick, change: (Pick) -> Unit) {
+    Text(listOf("${index + 1}", q.header, if (q.multi) "Несколько вариантов" else "Один вариант")
+        .filter { it.isNotBlank() }.joinToString(" · "), color = blue, fontSize = 13.sp)
+    Text(q.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    if (q.preview.isNotBlank()) SelectionContainer { Text(q.preview, color = muted) }
+    q.options.forEachIndexed { i, option ->
+        val checked = i in pick.selected
+        Row(Modifier.fillMaxWidth().background(if (checked) Color(0xFF264740) else panel, soft)
+            .clickable {
+                val choices = when {
+                    checked -> pick.selected - i
+                    q.multi -> pick.selected + i
+                    else -> listOf(i)
+                }
+                change(pick.copy(selected = choices, reason = "", custom = if (q.multi) pick.custom else ""))
+            }.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (q.multi) Checkbox(checked, null) else RadioButton(checked, null)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(option.label, fontWeight = FontWeight.SemiBold)
+                if (option.description.isNotBlank()) Text(option.description, color = muted, fontSize = 14.sp)
+                if (option.recommendation.isNotBlank()) Text(option.recommendation, color = mint)
+                if (option.preview.isNotBlank()) Text(option.preview, fontFamily = FontFamily.Monospace)
+            }
+        }
+    }
+    OutlinedTextField(value = pick.custom, onValueChange = {
+        change(pick.copy(custom = it.take(4000), reason = "",
+            selected = if (q.multi) pick.selected else emptyList()))
+    }, shape = soft, modifier = Modifier.fillMaxWidth(), label = { Text("Свой вариант") })
+    Text("Обсудить с агентом", color = muted, fontSize = 13.sp)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(listOf("unclear" to "Непонятно", "irrelevant" to "Неактуально", "context" to "Нужен контекст")) { (id, label) ->
+            FilterChip(selected = pick.reason == id, shape = soft, label = { Text(label) },
+                onClick = { change(Pick(notes = pick.notes, reason = if (id == pick.reason) "" else id)) })
+        }
+    }
+    OutlinedTextField(value = pick.notes, onValueChange = { change(pick.copy(notes = it.take(4000))) },
+        shape = soft, modifier = Modifier.fillMaxWidth(), label = { Text("Комментарий") })
 }

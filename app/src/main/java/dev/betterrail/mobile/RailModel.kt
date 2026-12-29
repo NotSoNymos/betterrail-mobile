@@ -33,6 +33,7 @@ internal data class Chat(
     val run: String? = null,
     val queue: Int = 0,
     val question: Boolean = false,
+    val callId: String? = null,
     val model: String = "",
 ) {
     val active get() = running || paused || question || queue > 0
@@ -48,6 +49,7 @@ internal data class Chat(
                 run = if (s.isNull("runId")) null else s.optString("runId"),
                 queue = s.optInt("queuedCount"),
                 question = !s.isNull("needsInput"),
+                callId = s.optJSONObject("needsInput")?.optString("toolCallId")?.takeIf { it.isNotBlank() },
             )
 }
 
@@ -132,7 +134,6 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private var ready = false
     private var restore = false
     private var dirty = false
-    private var lastChat: String? = null
     private val fetched = mutableMapOf<Pair<String, Int>, Long>()
     private var pageRevision = 0L
     private var detail: Job? = null
@@ -210,9 +211,22 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         if (connection?.isActive != true) profile?.let { connect(it) }
     }
 
+    private var lastChat: String? = null
+    private var lastSteps = emptyList<String>()
+    var ask by mutableStateOf<Ask?>(null)
+        private set
+    var suggestions by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    private fun clearActions() {
+        ask = null
+        suggestions = emptyList()
+    }
+
     private fun reset(clear: Boolean = true) {
         online = false
         role = "viewer"
+        clearActions()
         directPrompts = false
         allProjects = false
         revision = ""
@@ -221,8 +235,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         refreshJob?.cancel()
         delayedDetail?.cancel()
         detail?.cancel()
-        fetched.clear()
         lastChat = null
+        lastSteps = emptyList()
+        fetched.clear()
         pending.values.toList().forEach { it.completeExceptionally(IOException()) }
         pending.clear()
         if (!clear) {
@@ -420,7 +435,16 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 val old = chats.find { it.id == id } ?: current?.takeIf { it.id == id } ?: return
                 val next = old.state(data.optJSONObject("state"))
                 update(next)
-                if (current?.id == id && old.running && !next.running) schedulePage()
+                if (id == lastChat && (next.active || old.active != next.active)) {
+                    lastSteps = emptyList()
+                    fetched.remove(id to 0)
+                }
+                if (current?.id == id) {
+                    if (next.active) suggestions = emptyList()
+                    if (ask?.id != next.callId) ask = null
+                    if (old.running && !next.running || old.callId != next.callId ||
+                        next.callId != null && ask == null || old.queue > 0 && next.queue == 0) schedulePage()
+                }
             }
             "pi.event" ->
                 if (id == current?.id)
@@ -580,6 +604,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     fun select(chat: Chat?, page: Int = 0) {
         delayedDetail?.cancel()
         pageRevision++
+        clearActions()
         current = chat
         tab = page
         partial = ""
@@ -590,7 +615,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         if (chat == null || !ready) return
         val time = fetched[chat.id to page]
         if (time == null || SystemClock.elapsedRealtime() - time > 10000 ||
-            (page == 0 && lastChat != chat.id)) loadPage()
+            (page == 0 && (lastChat != chat.id || chat.active))) loadPage()
+        else if (page == 0) suggestions = lastSteps
     }
 
     fun loadPage() {
@@ -598,7 +624,11 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         if (!online || !ready || detail?.isActive == true) return
         val page = tab
         val version = ++pageRevision
-        if (page == 0) lastChat = chat.id
+        if (page == 0 && lastChat != chat.id) {
+            lastChat = null
+            lastSteps = emptyList()
+        }
+
         detail =
             viewModelScope.launch {
                 detailLoading = true
@@ -613,7 +643,14 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         when (page) {
                             0 -> {
                                 val r = response as JSONObject
-                                update(summary(r.getJSONObject("summary"), chat.space))
+                                val updated = summary(r.getJSONObject("summary"), chat.space)
+                                update(updated)
+                                ask = if (directPrompts) readAsk(r, updated.callId) else null
+                                val steps = r.optJSONArray("suggestions")
+                                suggestions = if (!updated.active && steps != null && role == "developer")
+                                    List(steps.length()) { steps.getString(it) } else emptyList()
+                                lastChat = chat.id
+                                lastSteps = suggestions
                                 r.getJSONArray("messages").rows().map {
                                     val role = it.optString("role")
                                     val label =
@@ -698,13 +735,33 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         refreshRows()
     }
 
-    fun send(chat: Chat) = action {
-        val text = drafts[chat.id].orEmpty()
+    fun answer(chat: Chat, form: Ask, picks: List<Pick>, skip: Boolean) = action {
+        if (!directPrompts || current?.id != chat.id || ask != form || current?.callId != form.id) return@action
+        val answers = JSONArray()
+        if (!skip) {
+            if (picks.size != form.questions.size || picks.indices.any { !picks[it].valid(form.questions[it]) }) return@action
+            picks.forEach { answers.put(it.json()) }
+        }
+        try {
+            call("ask.answer", chat.params().put("toolCallId", form.id)
+                .put("answers", answers).put("cancelled", skip))
+            if (current?.id == chat.id && ask == form) ask = null
+        } finally {
+            if (current?.id == chat.id) schedulePage()
+        }
+    }
+
+    fun send(chat: Chat, suggestion: String? = null) = action {
+        if (current?.id != chat.id || current?.question == true) return@action
+        if (suggestion != null && suggestion !in suggestions) return@action
+        val text = suggestion ?: drafts[chat.id].orEmpty()
         if (text.isBlank()) return@action
         val result = call("session.nudge", chat.params().put("text", text)) as JSONObject
-        if (result.optString("disposition") == "needs_input") error = "Агент ждёт ответа на ПК."
+        if (result.optString("disposition") == "needs_input") error = "Агент ждёт ответа на вопрос."
         else {
-            if (drafts[chat.id] == text) drafts.remove(chat.id)
+            if (suggestion == null && drafts[chat.id] == text) drafts.remove(chat.id)
+            if (lastChat == chat.id) lastSteps = emptyList()
+            if (current?.id == chat.id) suggestions = emptyList()
             if (current?.id == chat.id) schedulePage()
         }
     }
