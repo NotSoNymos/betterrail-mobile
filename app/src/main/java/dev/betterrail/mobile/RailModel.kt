@@ -127,6 +127,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     var pairing by mutableStateOf(false)
         private set
 
+    var pairFailure by mutableStateOf<String?>(null)
+        private set
+
     var pin by mutableStateOf("")
         private set
 
@@ -240,16 +243,28 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val epoch = generation
+        pairFailure = null
         pairing = true
         connection =
             viewModelScope.launch {
+                var stage = "Android Keystore"
+                var active: Tunnel? = null
                 try {
                     val id = withContext(Dispatchers.IO) { device.identity(true) }
-                    pin = id.code
+                    stage = "Локальный канал"
                     val link = withContext(Dispatchers.IO) { Tunnel(http, id) }
                     tunnel = link
                     try {
-                        withContext(Dispatchers.IO) { link.connect(inv.profile, inv) }
+                        active = link
+                        withContext(Dispatchers.IO) {
+                            link.connect(inv.profile, inv) {
+                                viewModelScope.launch {
+                                    if (generation == epoch && tunnel === link && pairing) pin = id.code
+                                }
+                            }
+                        }
+                        active = null
+                        stage = "Сохранение профиля"
                     } finally {
                         link.close()
                         if (tunnel === link) tunnel = null
@@ -259,9 +274,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     connect(inv.profile)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Exception) {
-                    error =
-                        "Не удалось связать устройства. Проверьте адрес Relay, время и подтверждение на ПК."
+                } catch (e: Exception) {
+                    if (epoch == generation) pairFailure = active?.failure(e)
+                        ?: "$stage · ${e.javaClass.simpleName}"
                 } finally {
                     if (epoch == generation) {
                         pairing = false

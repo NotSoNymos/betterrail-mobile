@@ -91,6 +91,8 @@ internal class Identity(val key: PrivateKey, val cert: X509Certificate) : X509Ex
         null
 }
 
+private class PinMismatch : CertificateException()
+
 private class HostPin(val pin: String) : X509TrustManager {
     override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
 
@@ -100,7 +102,7 @@ private class HostPin(val pin: String) : X509TrustManager {
 
     override fun checkServerTrusted(chain: Array<out X509Certificate>, authType: String) {
         val cert = chain.firstOrNull() ?: throw CertificateException()
-        if (cert.encoded.sha() != pin) throw CertificateException("Host key changed")
+        if (cert.encoded.sha() != pin) throw PinMismatch()
         cert.checkValidity()
     }
 }
@@ -139,7 +141,23 @@ internal class Tunnel(private val http: OkHttpClient, private val identity: Iden
     private lateinit var input: DataInputStream
     private lateinit var output: DataOutputStream
 
-    fun connect(p: Profile, invite: Invitation? = null) {
+    @Volatile private var networkFailure: String? = null
+    @Volatile private var stage = "WSS"
+
+    fun failure(e: Exception): String {
+        val chain = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
+        val reason = when {
+            chain.any { it is PinMismatch } -> "Сертификат ПК не совпал с QR"
+            chain.any { it is java.security.cert.CertificateExpiredException || it is java.security.cert.CertificateNotYetValidException } -> "Проверьте время и срок сертификата"
+            chain.any { it is android.security.keystore.UserNotAuthenticatedException } -> "Повторите системную разблокировку"
+            chain.any { it is InvalidKeyException || it is SignatureException } -> "Ошибка подписи клиента"
+            else -> networkFailure.orEmpty()
+        }
+        return "$stage · " + chain.joinToString(" → ") { it.javaClass.simpleName } +
+            if (reason.isEmpty()) "" else "\n$reason"
+    }
+
+    fun connect(p: Profile, invite: Invitation? = null, onCode: () -> Unit = {}) {
         check(!closed)
         val route = invite?.secret?.hash() ?: p.route
         val request =
@@ -171,7 +189,10 @@ internal class Tunnel(private val http: OkHttpClient, private val identity: Iden
                         webSocket: WebSocket,
                         t: Throwable,
                         response: Response?,
-                    ) = close()
+                    ) {
+                        networkFailure = "WSS " + (response?.code?.toString() ?: t.javaClass.simpleName)
+                        close()
+                    }
                 },
             )
         web = ws
@@ -189,26 +210,32 @@ internal class Tunnel(private val http: OkHttpClient, private val identity: Iden
                 close()
             }
         }
+        stage = "Настройка TLS"
         val ctx = SSLContext.getInstance("TLS")
         ctx.init(arrayOf(identity), arrayOf(HostPin(p.pin)), null)
         val tls = ctx.socketFactory.createSocket(raw, "betterrail", 443, true) as SSLSocket
         tls.soTimeout = 12000
         tls.enabledProtocols = arrayOf("TLSv1.3")
         tls.sslParameters = tls.sslParameters.apply { applicationProtocols = arrayOf(ALPN) }
+        stage = "TLS 1.3 · аутентификация"
         tls.startHandshake()
-        check(
-            tls.applicationProtocol == ALPN &&
-                tls.session.peerCertificates.first().encoded.sha() == p.pin
-        )
+        stage = "ALPN"
+        check(tls.applicationProtocol == ALPN)
+        stage = "Сертификат ПК"
+        check(tls.session.peerCertificates.first().encoded.sha() == p.pin)
         session = tls
         input = DataInputStream(BufferedInputStream(tls.inputStream))
         output = DataOutputStream(tls.outputStream)
         if (invite != null) {
             tls.soTimeout =
                 (invite.expires - System.currentTimeMillis()).coerceIn(1, 120000).toInt()
+            stage = "Отправка приглашения"
             output.writeBytes(invite.secret)
             output.flush()
+            stage = "Ожидание подтверждения ПК"
+            onCode()
             check(input.readUnsignedShort() == 0x4f4b)
+            stage = "Завершение привязки"
             output.writeBytes("ACK")
             output.flush()
             // The host tears down the pair after the acknowledgement reaches it.

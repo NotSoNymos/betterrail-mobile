@@ -10,9 +10,16 @@ import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
 
+private const val LEGACY_KEY = "betterrail-device-v2"
+private const val TLS_KEY = "betterrail-device-v3"
+
+// A successful enrollment binds the public certificate to the host. Existing
+// profiles must keep their key. An aborted v2 invitation has no such binding.
+internal fun identityAlias(create: Boolean, storedVersion: Int): String =
+    if (create || storedVersion == 3) TLS_KEY else LEGACY_KEY
+
 internal class Device(context: Context) {
     private val prefs = context.getSharedPreferences("paired-v2", Context.MODE_PRIVATE)
-    private val alias = "betterrail-device-v2"
 
     init {
         val old = context.getSharedPreferences("paired", Context.MODE_PRIVATE)
@@ -29,6 +36,7 @@ internal class Device(context: Context) {
     @Synchronized
     fun identity(create: Boolean): Identity {
         val ks = store()
+        val alias = identityAlias(create, prefs.getInt("keyVersion", 2))
         if (!ks.containsAlias(alias)) {
             check(create)
             val spec =
@@ -51,6 +59,8 @@ internal class Device(context: Context) {
                     }
                     .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
                     .setDigests(
+                        // Android TLS may sign a digest computed by the TLS provider.
+                        KeyProperties.DIGEST_NONE,
                         KeyProperties.DIGEST_SHA256,
                         KeyProperties.DIGEST_SHA384,
                         KeyProperties.DIGEST_SHA512,
@@ -78,6 +88,7 @@ internal class Device(context: Context) {
         check(
             prefs
                 .edit()
+                .putInt("keyVersion", 3)
                 .putString("relay", p.relay)
                 .putString("pin", p.pin)
                 .putString("route", p.route)
@@ -87,7 +98,10 @@ internal class Device(context: Context) {
 
     @Synchronized
     fun clear() {
-        store().deleteEntry(alias)
+        val ks = store()
+        for (alias in listOf(TLS_KEY, LEGACY_KEY)) {
+            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+        }
         check(prefs.edit().clear().commit())
     }
 }
