@@ -31,7 +31,7 @@ internal fun Dot(tint: Color) {
 @Composable
 internal fun BadgeLetter(label: String, tint: Color) {
     Box(
-        Modifier.size(38.dp).background(tint.copy(alpha = .12f), soft),
+        Modifier.size(32.dp).background(tint.copy(alpha = .12f), soft),
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = tint, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -88,10 +88,10 @@ internal fun Banner(title: String, sub: String) {
                         .77f to Color.Transparent,
                     )
                 )
-                .padding(20.dp)
+                .padding(16.dp)
         ) {
             BrandMark()
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Text(title, fontSize = 23.sp, fontWeight = FontWeight.Bold)
             Text(sub, color = mint, fontSize = 14.sp, modifier = Modifier.fillMaxWidth(.7f))
         }

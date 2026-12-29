@@ -41,7 +41,7 @@ internal fun ChatActions(vm: RailModel, chat: Chat) {
                 enabled = enabled,
                 onClick = { open = true },
                 modifier =
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         .fillMaxWidth()
                         .background(blue.copy(alpha = .12f), tile)
                         .heightIn(min = 56.dp),
@@ -103,7 +103,7 @@ internal fun ChatActions(vm: RailModel, chat: Chat) {
                             Modifier.weight(1f)
                                 .verticalScroll(rememberScrollState())
                                 .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             form.questions.forEachIndexed { index, q ->
                                 QuestionEditor(index, q, picks[index]) { picks[index] = it }
@@ -112,7 +112,7 @@ internal fun ChatActions(vm: RailModel, chat: Chat) {
                         }
                         vm.error?.let { Text(it, gutter, color = gold) }
                         Row(
-                            Modifier.fillMaxWidth().background(panel).padding(12.dp),
+                            Modifier.fillMaxWidth().background(panel).padding(10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             TextButton(
@@ -199,7 +199,7 @@ internal fun ChatActions(vm: RailModel, chat: Chat) {
                                         onLongClick = edit,
                                     )
                                     .heightIn(min = 48.dp)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -240,7 +240,7 @@ private fun QuestionEditor(index: Int, q: Question, pick: Pick, change: (Pick) -
         color = blue,
         fontSize = 13.sp,
     )
-    Text(q.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    Text(q.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     if (q.preview.isNotBlank()) SelectionContainer { Text(q.preview, color = muted) }
     q.options.forEachIndexed { i, option ->
         val checked = i in pick.selected
@@ -271,8 +271,8 @@ private fun QuestionEditor(index: Int, q: Question, pick: Pick, change: (Pick) -
                         )
                     )
                 }
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (q.multi) Checkbox(checked, null) else RadioButton(checked, null)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

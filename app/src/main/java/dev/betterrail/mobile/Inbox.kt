@@ -56,7 +56,7 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                 drawerContainerColor = panel,
                 windowInsets = WindowInsets(0),
             ) {
-                Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     BrandMark(40)
                     Column(Modifier.padding(start = 12.dp)) {
                         Text(
@@ -111,7 +111,7 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
             Row(
                 Modifier.fillMaxWidth()
                     .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp)
-                    .heightIn(min = 56.dp),
+                    .heightIn(min = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { scope.launch { drawer.open() } }) {
@@ -126,7 +126,7 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                 ) {
                     Text(
                         vm.project?.name ?: "Проекты",
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -137,7 +137,7 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                         Text(
                             if (vm.online) "На связи" else vm.connectionHint,
                             color = if (vm.online) mint else gold,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             maxLines = 1,
                             lineHeight = 16.sp,
                         )
@@ -204,7 +204,7 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                             item(key = "header:" + block.chats.first().id, contentType = "group") {
                                 Column(
                                     Modifier.animateItem()
-                                        .padding(top = 12.dp)
+                                        .padding(top = 8.dp)
                                         .clip(
                                             if (folded) tile
                                             else
@@ -254,7 +254,7 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                                         .joinToString("  ·  ")
                                 Column(
                                     Modifier.animateItem()
-                                        .padding(top = if (start) 12.dp else 0.dp)
+                                        .padding(top = if (start) 8.dp else 0.dp)
                                         .clip(RoundedCornerShape(top, top, bottom, bottom))
                                         .background(panel)
                                 ) {
@@ -269,7 +269,7 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                                     )
                                     if (!end)
                                         HorizontalDivider(
-                                            Modifier.padding(start = 56.dp),
+                                            Modifier.padding(start = 50.dp),
                                             color = hairline,
                                             thickness = Dp.Hairline,
                                         )
@@ -330,8 +330,8 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
             Column(
                 Modifier.fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Banner("Подключение", if (vm.online) "На связи" else vm.connectionHint)
                 Text(

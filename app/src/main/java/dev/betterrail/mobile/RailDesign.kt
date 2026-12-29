@@ -32,7 +32,7 @@ internal val gold = Color(0xFFFFCB84)
 internal val muted = Color(0xFFA8B5C4)
 internal val ink = Color(0xFFEDF2F7)
 internal val soft = RoundedCornerShape(10.dp)
-internal val tile = RoundedCornerShape(14.dp)
+internal val tile = RoundedCornerShape(12.dp)
 internal val sheet = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 internal val gutter = Modifier.padding(horizontal = 16.dp)
 internal val tones =
@@ -113,6 +113,7 @@ internal fun RailTabs(labels: List<String>, index: Int, onSelect: (Int) -> Unit)
                     label,
                     color = color,
                     style = MaterialTheme.typography.labelLarge,
+                    fontSize = 13.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
@@ -142,7 +143,7 @@ internal fun Chat.signal() =
 internal fun ChatSignal(chat: Chat) {
     val color by animateColorAsState(chat.signal(), tween(180), label = "Состояние")
     Box(
-        Modifier.size(32.dp).background(color.copy(alpha = if (chat.active) .12f else .055f), soft),
+        Modifier.size(28.dp).background(color.copy(alpha = if (chat.active) .12f else .055f), soft),
         contentAlignment = Alignment.Center,
     ) {
         if (chat.question)
@@ -235,24 +236,25 @@ internal fun ChatRow(
                     drawRect(tint.copy(alpha = .55f), size = Size(2.dp.toPx(), size.height))
             }
             .selectable(selected, role = Role.Button, onClick = onClick)
-            .heightIn(min = 64.dp)
+            .heightIn(min = 52.dp)
             .padding(start = 12.dp, end = if (menu == null) 12.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ChatSignal(chat)
-        Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp)) {
+        Column(Modifier.weight(1f).padding(start = 10.dp, top = 6.dp, bottom = 6.dp)) {
             Text(
                 chat.title,
                 color = ink,
                 fontWeight = FontWeight.Medium,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
+                fontSize = 14.sp,
+                letterSpacing = (-0.15).sp,
+                lineHeight = 18.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val state = chat.phase()
             if (state.isNotEmpty() || meta.isNotEmpty()) {
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(2.dp))
                 Text(
                     androidx.compose.ui.text.buildAnnotatedString {
                         if (state.isNotEmpty()) {
@@ -269,8 +271,8 @@ internal fun ChatRow(
                         append(meta)
                     },
                     color = muted,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -323,6 +325,7 @@ internal fun GroupHeading(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleSmall,
+            fontSize = 13.sp,
         )
         if (waiting > 0)
             Text(
@@ -340,6 +343,7 @@ internal fun GroupHeading(
             Modifier.clearAndSetSemantics { contentDescription = "Чатов в группе: ${chats.size}" },
             color = tint,
             style = MaterialTheme.typography.labelLarge,
+            fontSize = 13.sp,
         )
         if (expandable)
             Icon(

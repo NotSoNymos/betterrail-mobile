@@ -96,7 +96,7 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
         val activePeer = peer.takeIf { it in peers }.orEmpty()
         if (peers.isNotEmpty())
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(listOf("") + peers) { name ->
@@ -125,25 +125,16 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
         LaunchedEffect(peer) { if (vm.tab == 2) state.scrollToItem(0) }
         val reverse = vm.tab != 1
         val display =
-            remember(lines, reverse) {
-                val rows = timeline(lines)
-                if (reverse) rows.asReversed() else rows
+            remember(lines, vm.tab) {
+                if (vm.tab == 0) timeline(lines).asReversed() else emptyList()
             }
+        val sections =
+            remember(lines, vm.tab) {
+                if (vm.tab == 1) lines.groupBy { it.planIndex } else emptyMap()
+            }
+        val thread = remember(lines, vm.tab) { if (vm.tab == 2) threadRows(lines) else emptyList() }
         val scope = rememberCoroutineScope()
-        if (vm.tab == 1 && lines.isNotEmpty()) {
-            val done = lines.count { it.done }
-            val progress by
-                animateFloatAsState(done.toFloat() / lines.size, tween(260), label = "Задачи")
-            Column(Modifier.fillMaxWidth().padding(18.dp, 12.dp)) {
-                Text("Выполнено $done из ${lines.size}", color = mint, fontSize = 13.sp)
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth().clip(soft),
-                    trackColor = panel,
-                )
-            }
-        }
+        if (vm.tab == 1 && lines.isNotEmpty()) PlanSummary(lines)
         if (lines.isEmpty() && partial.isBlank())
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (vm.detailLoading) CircularProgressIndicator()
@@ -164,19 +155,33 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                     modifier = Modifier.fillMaxSize(),
                     state = state,
                     reverseLayout = reverse,
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (vm.tab == 0) 10.dp else 0.dp),
                 ) {
+                    if (vm.tab == 1) {
+                        sections.forEach { (id, tasks) ->
+                            val name = tasks.first().label
+                            val key = "plan:$id:$name"
+                            val closed = vm.expanded[chat.id to key] == true
+                            item(key = key) {
+                                PlanTitle(name, tasks, closed) { vm.toggle(chat.id, key) }
+                            }
+                            if (!closed)
+                                itemsIndexed(tasks, key = { i, _ -> "$key/$i" }) { i, line ->
+                                    TaskItem(line, i == tasks.lastIndex)
+                                }
+                        }
+                    }
+                    if (vm.tab == 2)
+                        itemsIndexed(thread, key = { _, row -> row.key }) { _, row ->
+                            Bubble(row, activePeer.isEmpty()) {
+                                row.target?.let { scope.launch { state.animateScrollToItem(it) } }
+                            }
+                        }
                     if (partial.isNotBlank()) item { Message(Line("Агент", partial)) }
                     display.forEach { entry ->
                         if (entry.steps.isEmpty()) {
-                            item(key = entry.key) {
-                                when (vm.tab) {
-                                    1 -> Task(entry.line)
-                                    2 -> Exchange(entry.line)
-                                    else -> Message(entry.line)
-                                }
-                            }
+                            item(key = entry.key) { Message(entry.line) }
                         } else {
                             val open = vm.expanded[chat.id to entry.key] == true
                             // Reverse layout places the first item at the bottom.
@@ -384,7 +389,7 @@ private fun Message(line: Line) {
                     fontSize = 13.sp,
                 )
             }
-        if (!line.mine) Spacer(Modifier.height(8.dp))
+        if (!line.mine) Spacer(Modifier.height(4.dp))
         SelectionContainer {
             val shape =
                 if (line.mine)
@@ -393,15 +398,16 @@ private fun Message(line: Line) {
                             Color(0xFF1B3B35),
                             RoundedCornerShape(16.dp, 4.dp, 16.dp, 16.dp),
                         )
-                        .padding(12.dp)
+                        .padding(horizontal = 11.dp, vertical = 8.dp)
                 else if (line.agent || line.label == "Агент") Modifier
-                else Modifier.background(panel, soft).padding(12.dp)
+                else Modifier.background(panel, soft).padding(horizontal = 11.dp, vertical = 8.dp)
             if (line.agent || line.label == "Агент") AgentMarkdown(line.text)
             else
                 Text(
                     line.text,
                     shape,
-                    lineHeight = 23.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 21.sp,
                     color = if (line.done) muted else MaterialTheme.colorScheme.onBackground,
                 )
         }
@@ -417,7 +423,7 @@ private fun Fold(label: String, open: Boolean, tint: Color, onClick: () -> Unit)
             .semantics { stateDescription = if (open) "Развёрнуто" else "Свёрнуто" }
             .clickable(onClick = onClick)
             .heightIn(min = 48.dp)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Dot(tint)
@@ -432,55 +438,5 @@ private fun Fold(label: String, open: Boolean, tint: Color, onClick: () -> Unit)
         )
         val angle by animateFloatAsState(if (open) 180f else 0f, tween(180), label = "Шаги")
         Icon(Icons.Default.KeyboardArrowDown, null, Modifier.rotate(angle), tint = tint)
-    }
-}
-
-@Composable
-private fun Task(line: Line) {
-    val tint = if (line.done) mint else if (line.label.endsWith("· В работе")) gold else muted
-    Row(Modifier.fillMaxWidth().background(panel, tile).padding(16.dp)) {
-        Box(Modifier.size(22.dp).border(1.dp, tint, soft), contentAlignment = Alignment.Center) {
-            if (line.done) Icon(Icons.Default.Check, "Завершено", Modifier.size(16.dp), tint = mint)
-            else if (tint == gold) Dot(gold)
-        }
-        Column(Modifier.padding(start = 12.dp)) {
-            Text(line.label, color = tint, fontSize = 12.sp)
-            SelectionContainer {
-                Text(
-                    line.text,
-                    color = if (line.done) muted else MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun Exchange(line: Line) {
-    val tint = if (line.mine) mint else blue
-    Column(
-        Modifier.fillMaxWidth(),
-        horizontalAlignment = if (line.mine) Alignment.End else Alignment.Start,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Dot(tint)
-            Text(
-                line.label,
-                Modifier.padding(start = 7.dp),
-                color = tint,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        SelectionContainer {
-            Text(
-                line.text,
-                Modifier.fillMaxWidth(.93f)
-                    .background(tint.copy(alpha = .11f), soft)
-                    .padding(14.dp),
-                lineHeight = 23.sp,
-            )
-        }
     }
 }

@@ -61,6 +61,11 @@ internal data class Line(
     val tool: Boolean = false,
     val agent: Boolean = false,
     val peer: String = "",
+    val planIndex: Int = 0,
+    val inProgress: Boolean = false,
+    val at: Long = 0,
+    val messageId: String = "",
+    val replyTo: String = "",
 )
 
 internal fun summary(s: JSONObject, w: Space): Chat {
@@ -79,20 +84,20 @@ internal fun summary(s: JSONObject, w: Space): Chat {
 }
 
 internal fun plan(p: JSONObject): List<Line> = buildList {
-    fun items(group: JSONObject, name: String) {
+    fun items(group: JSONObject, name: String, index: Int) {
         group.optJSONArray("todos")?.rows()?.forEach {
             val state = it.optString("status")
             add(
                 Line(
-                    if (state == "in_progress") "$name · В работе" else name,
+                    name,
                     it.optString("title"),
-                    done = state == "done",
+                    done = state == "done", planIndex = index, inProgress = state == "in_progress",
                 )
             )
         }
     }
-    items(p, "Без группы")
-    p.optJSONArray("groups")?.rows()?.forEach { items(it, it.optString("title", "Задачи")) }
+    items(p, "Без группы", 0)
+    p.optJSONArray("groups")?.rows()?.forEachIndexed { i, group -> items(group, group.optString("title").ifBlank { "План ${i+1}" },i+1) }
 }
 
 internal fun hasDirectPrompts(caps: JSONObject): Boolean =
@@ -665,17 +670,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                                 }
                             }
                             1 -> plan(response as JSONObject)
-                            else ->
-                                (response as JSONArray).rows().map {
-                                    val incoming = it.getBoolean("incoming")
-                                    val peer = it.optString("peer")
-                                    Line(
-                                        if (incoming) "$peer → сюда" else "Отсюда → $peer",
-                                        it.optString("text"),
-                                        !incoming,
-                                        peer = peer,
-                                    )
-                                }
+                            else -> (response as JSONArray).rows().map(::intercomLine)
                         }
                     if (page == 0) partial = ""
                     items = result

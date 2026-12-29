@@ -115,7 +115,7 @@ internal fun AgentMarkdown(source: String) {
         }
     }
     val root = document
-    if (root == null) Text(source, lineHeight = 23.sp) else Blocks(root)
+    if (root == null) Text(source, fontSize = 15.sp, lineHeight = 21.sp) else Blocks(root)
 }
 
 @Composable
@@ -124,7 +124,7 @@ private fun Blocks(node: Node, depth: Int = 0) {
         Text(inlineText(node))
         return
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         node.children().forEach { block ->
             when (block) {
                 is Heading -> {
@@ -156,12 +156,13 @@ private fun Blocks(node: Node, depth: Int = 0) {
                     block.children().forEachIndexed { index, item ->
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 if (block is OrderedList) "${first + index}." else "•",
                                 color = accent,
-                                lineHeight = 23.sp,
+                                fontSize = 15.sp,
+                                lineHeight = 21.sp,
                             )
                             Box(Modifier.weight(1f)) { Blocks(item, depth + 1) }
                         }
@@ -172,7 +173,7 @@ private fun Blocks(node: Node, depth: Int = 0) {
                 is IndentedCodeBlock -> CodePanel("", block.literal)
                 is HtmlBlock -> CodePanel("HTML", block.literal)
                 is TableBlock -> MarkdownTable(block)
-                else -> Text(inlineText(block), lineHeight = 23.sp)
+                else -> Text(inlineText(block), fontSize = 15.sp, lineHeight = 21.sp)
             }
         }
     }
@@ -208,7 +209,7 @@ private fun CodePanel(language: String, code: String) {
         }
         Text(
             code.removeSuffix("\n"),
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(10.dp),
             softWrap = false,
             fontFamily = FontFamily.Monospace,
             fontSize = 13.sp,
@@ -252,7 +253,7 @@ private fun MarkdownTable(table: TableBlock) {
                 row.forEachIndexed { i, (header, content) ->
                     Text(
                         content,
-                        Modifier.width(widths[i]).padding(8.dp),
+                        Modifier.width(widths[i]).padding(6.dp),
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
                         fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
