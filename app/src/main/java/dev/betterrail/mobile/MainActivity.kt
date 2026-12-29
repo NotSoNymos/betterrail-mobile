@@ -33,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +49,7 @@ private val mint = Color(0xFF74E1BF)
 private val muted = Color(0xFFA4B3C5)
 private val gold = Color(0xFFEAC489)
 private val palette = listOf(mint, Color(0xFF98C6EB), Color(0xFFCAB2F0), gold, Color(0xFFE9A7AD))
-private val soft = RoundedCornerShape(18.dp)
+private val soft = RoundedCornerShape(3.dp)
 private val gutter = Modifier.padding(horizontal = 18.dp)
 
 class SecureScanner : com.journeyapps.barcodescanner.CaptureActivity() {
@@ -176,6 +177,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MaterialTheme(
+                shapes = Shapes(soft, soft, soft, soft, soft),
                 colorScheme =
                     darkColorScheme(
                         primary = mint,
@@ -203,7 +205,7 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(24.dp))
                         Text(reason, color = muted)
                         Spacer(Modifier.height(24.dp))
-                        Button(onClick = ::authenticate, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+                        Button(shape = soft, onClick = ::authenticate, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
                             Icon(Icons.Default.Lock, null)
                             Spacer(Modifier.width(10.dp))
                             Text("Разблокировать")
@@ -248,12 +250,12 @@ private fun App(vm: RailModel) {
 private fun Pairing(vm: RailModel) {
     val activity = LocalContext.current as MainActivity
     vm.confirmRelay?.let { domain ->
-        AlertDialog(
+        AlertDialog(shape = soft,
             onDismissRequest = { vm.cancelPair() },
             title = { Text("Доверяете этому серверу?") },
             text = { Text("Сверьте адрес с настройками своего Relay.\n\n$domain") },
-            confirmButton = { TextButton(onClick = vm::confirmPair) { Text("Подключиться") } },
-            dismissButton = { TextButton(onClick = vm::cancelPair) { Text("Отмена") } },
+            confirmButton = { TextButton(shape = soft, onClick = vm::confirmPair) { Text("Подключиться") } },
+            dismissButton = { TextButton(shape = soft, onClick = vm::cancelPair) { Text("Отмена") } },
         )
     }
     var manual by remember { mutableStateOf(false) }
@@ -280,7 +282,7 @@ private fun Pairing(vm: RailModel) {
                 modifier = Modifier.padding(vertical = 24.dp),
             )
             LinearProgressIndicator(Modifier.fillMaxWidth())
-            TextButton(onClick = vm::disconnect) { Text("Отменить") }
+            TextButton(shape = soft, onClick = vm::disconnect) { Text("Отменить") }
         } else {
             vm.pairFailure?.let { failure ->
                 SelectionContainer {
@@ -299,7 +301,7 @@ private fun Pairing(vm: RailModel) {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Button(
+            Button(shape = soft,
                 onClick = {
                     activity.scan(
                         ScanOptions()
@@ -313,7 +315,7 @@ private fun Pairing(vm: RailModel) {
             ) {
                 Text("Сканировать QR-код")
             }
-            TextButton(onClick = { manual = !manual }) { Text("Ввести приглашение вручную") }
+            TextButton(shape = soft, onClick = { manual = !manual }) { Text("Ввести приглашение вручную") }
             if (manual) {
                 OutlinedTextField(
                     raw,
@@ -321,7 +323,7 @@ private fun Pairing(vm: RailModel) {
                     label = { Text("br9:…") },
                     maxLines = 3,
                 )
-                TextButton(
+                TextButton(shape = soft,
                     onClick = {
                         vm.preview(raw)
                         raw = ""
@@ -349,7 +351,7 @@ private fun Inbox(vm: RailModel) {
     var settings by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Chat?>(null) }
-    val groups = vm.chats.mapNotNull { vm.group[it.id]?.takeIf(String::isNotBlank) }.distinct()
+    val desktop = vm.desktop.orEmpty()
     val blocks = remember(vm.chats, vm.desktop, vm.showAll) {
         tabBlocks(vm.chats, vm.desktop.orEmpty(), vm.showAll)
     }
@@ -359,11 +361,11 @@ private fun Inbox(vm: RailModel) {
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = panel, windowInsets = WindowInsets(0)) {
+            ModalDrawerSheet(drawerShape = soft, drawerContainerColor = panel, windowInsets = WindowInsets(0)) {
                 Text("Проекты", Modifier.padding(20.dp), fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     items(vm.projects, key = { it.id }) { project ->
-                        NavigationDrawerItem(
+                        NavigationDrawerItem(shape = soft,
                             label = { Text(project.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             selected = vm.project?.id == project.id,
                             onClick = {
@@ -373,7 +375,7 @@ private fun Inbox(vm: RailModel) {
                         )
                     }
                 }
-                TextButton(onClick = { settings = true; scope.launch { drawer.close() } },
+                TextButton(shape = soft, onClick = { settings = true; scope.launch { drawer.close() } },
                     modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                     Icon(Icons.Default.Settings, null)
                     Text("Подключение", Modifier.padding(start = 10.dp))
@@ -381,7 +383,7 @@ private fun Inbox(vm: RailModel) {
             }
         },
     ) {
-    Column(Modifier.fillMaxHeight().padding(horizontal = 10.dp)) {
+    Column(Modifier.fillMaxHeight().padding(horizontal = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { scope.launch { drawer.open() } }) {
                 Icon(Icons.Default.Menu, "Проекты")
@@ -396,7 +398,7 @@ private fun Inbox(vm: RailModel) {
                 Icon(Icons.Default.Refresh, "Обновить")
             }
             if (vm.role == "developer")
-                FilledIconButton(onClick = {
+                FilledIconButton(shape = soft, onClick = {
                     if (vm.project?.loose == true && vm.allProjects) vm.create(null)
                     else if (vm.spaces.size == 1) vm.create(vm.spaces.single())
                     else newChat = true
@@ -407,7 +409,7 @@ private fun Inbox(vm: RailModel) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text((if (vm.showAll) "Все чаты" else "Вкладки ПК") + " · " + count,
                 Modifier.weight(1f), color = muted, fontSize = 14.sp)
-            TextButton(onClick = { vm.showAll = !vm.showAll }) {
+            TextButton(shape = soft, onClick = { vm.showAll = !vm.showAll }) {
                 Text(if (vm.showAll) "Вкладки ПК" else "Показать все (${vm.chats.size})")
             }
         }
@@ -419,12 +421,12 @@ private fun Inbox(vm: RailModel) {
                 if (!vm.online) "Ожидаем компьютер. Проверьте, что Remote запущен."
                 else if (vm.projects.isEmpty()) "Нет доступных проектов"
                 else if (vm.chats.isEmpty()) "В проекте пока нет чатов."
-                else if (vm.desktop == null) "Ждём список вкладок ПК. Откройте BetterRail в браузере со скриптом синхронизации или нажмите «Показать все»."
+                else if (vm.revision.isBlank()) "Откройте BetterRail на ПК для синхронизации или нажмите «Показать все»."
                 else "В этом проекте нет открытых вкладок ПК.",
                 color = muted,
                 modifier = Modifier.padding(vertical = 24.dp),
             )
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        LazyColumn {
             blocks.forEach { block ->
                 val desktopGroup = block.group
                 val folded = desktopGroup != null && !vm.showAll &&
@@ -434,7 +436,10 @@ private fun Inbox(vm: RailModel) {
                         val tint = tones[desktopGroup.color]
                         val pending = block.chats.count { it.question }
                         Row(Modifier.fillMaxWidth().clip(soft).background(tint.copy(alpha = .16f))
-                            .clickable(enabled = !vm.showAll) { overrides[desktopGroup.id] = !folded }
+                            .clickable(enabled = !vm.showAll && !vm.busy) {
+                                if (vm.canEditTabs) vm.editTab(block.chats.first(), "fold", folded = !folded)
+                                else overrides[desktopGroup.id] = !folded
+                            }
                             .heightIn(min = 44.dp).padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             if (!vm.showAll) Icon(if (folded) Icons.Default.KeyboardArrowDown
@@ -449,18 +454,21 @@ private fun Inbox(vm: RailModel) {
                     }
                 }
                 if (!folded) items(block.chats, key = { it.id }) { c ->
-                val g = if (vm.showAll && desktopGroup == null) vm.group[c.id].orEmpty() else ""
+                val g = if (vm.revision.isBlank() && vm.showAll) vm.group[c.id].orEmpty() else ""
                 val tint = desktopGroup?.let { tones[it.color] }
                     ?: palette[Math.floorMod(g.ifBlank { c.space.name }.hashCode(), palette.size)]
+                Column {
                 Row(
                     Modifier.fillMaxWidth()
-                        .clip(soft)
+                        .drawBehind {
+                            if (desktopGroup != null) drawRect(tint, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+                        }
                         .background(
                             when {
                                 vm.current?.id == c.id -> tint.copy(alpha = .18f)
                                 c.question -> Color(0xFF172A42)
                                 desktopGroup != null -> tint.copy(alpha = .08f)
-                                else -> panel
+                                else -> Color.Transparent
                             }
                         )
                         .clickable { vm.select(c) }
@@ -490,9 +498,11 @@ private fun Inbox(vm: RailModel) {
                         if (meta.isNotEmpty()) Text(meta, color = if (c.active) accent else if (g.isNotBlank()) tint else muted,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, lineHeight = 16.sp)
                     }
-                    if (vm.showAll && desktopGroup == null) IconButton(onClick = { target = c }) {
-                        Icon(Icons.Default.MoreVert, "Группа чата", tint = muted)
+                    if (vm.canEditTabs) IconButton(onClick = { target = c }, enabled = !vm.busy) {
+                        Icon(Icons.Default.MoreVert, "Вкладка и группа", tint = muted)
                     } else Spacer(Modifier.width(10.dp))
+                }
+                HorizontalDivider(color = Color(0xFF222D39))
                 }
                 }
             }
@@ -500,14 +510,14 @@ private fun Inbox(vm: RailModel) {
     }
     }
     if (newChat)
-        AlertDialog(
+        AlertDialog(shape = soft,
             onDismissRequest = { newChat = false },
             title = { Text("Где начать чат?") },
             text = {
                 LazyColumn {
                     if (vm.allProjects && vm.project?.loose == true)
                         item {
-                            TextButton(
+                            TextButton(shape = soft,
                                 onClick = {
                                     newChat = false
                                     vm.create(null)
@@ -517,7 +527,7 @@ private fun Inbox(vm: RailModel) {
                             }
                         }
                     items(vm.spaces) { w ->
-                        TextButton(
+                        TextButton(shape = soft,
                             onClick = {
                                 newChat = false
                                 vm.create(w)
@@ -531,12 +541,15 @@ private fun Inbox(vm: RailModel) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { newChat = false }) { Text("Закрыть") } },
+            confirmButton = { TextButton(shape = soft, onClick = { newChat = false }) { Text("Закрыть") } },
         )
-    if (settings) ModalBottomSheet(onDismissRequest = { settings = false }, containerColor = panel) {
+    if (settings) ModalBottomSheet(shape = soft, onDismissRequest = { settings = false }, containerColor = panel) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Banner("Подключение", if (vm.online) "На связи" else vm.connectionHint)
+            Text(if (vm.revision.isBlank()) "Вкладки · нет подключения к окну ПК"
+                else if (vm.canEditTabs) "Вкладки · двусторонняя синхронизация"
+                else "Вкладки · только просмотр", color = if (vm.revision.isBlank()) gold else mint)
             Text("Сервер Relay", color = muted, fontSize = 13.sp)
             SelectionContainer { Text(vm.profile?.relay.orEmpty()) }
             Text("Режим доступа", color = muted, fontSize = 13.sp)
@@ -551,65 +564,99 @@ private fun Inbox(vm: RailModel) {
                     Modifier.fillMaxWidth().background(bg, soft).padding(14.dp),
                     fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = blue)
             }
-            TextButton(onClick = { forget = true }, modifier = Modifier.fillMaxWidth()) {
+            TextButton(shape = soft, onClick = { forget = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Забыть ПК", color = MaterialTheme.colorScheme.error)
             }
             Spacer(Modifier.height(12.dp))
         }
     }
-    if (forget) AlertDialog(
+    if (forget) AlertDialog(shape = soft,
         onDismissRequest = { forget = false },
         title = { Text("Забыть компьютер?") },
         text = { Text("С телефона удалятся ключ подключения и локальные группы. Отзовите доступ устройства и на ПК.") },
-        confirmButton = { TextButton(onClick = { forget = false; settings = false; vm.disconnect() }) {
+        confirmButton = { TextButton(shape = soft, onClick = { forget = false; settings = false; vm.disconnect() }) {
             Text("Забыть ПК", color = MaterialTheme.colorScheme.error)
         } },
-        dismissButton = { TextButton(onClick = { forget = false }) { Text("Отмена") } },
+        dismissButton = { TextButton(shape = soft, onClick = { forget = false }) { Text("Отмена") } },
     )
-    target?.let { c ->
-        var label by remember { mutableStateOf(vm.group[c.id].orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { target = null },
-            title = { Text("Группа на телефоне") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        label,
-                        { label = it.take(40) },
-                        placeholder = { Text("Название группы") },
-                        singleLine = true,
-                    )
-                    LazyColumn {
-                        items(groups) { g -> TextButton(onClick = { label = g }, modifier = Modifier.fillMaxWidth()) {
-                            Dot(palette[Math.floorMod(g.hashCode(), palette.size)])
-                            Text(g, Modifier.weight(1f).padding(start = 12.dp))
-                            if (label == g) Icon(Icons.Default.Check, null)
-                        } }
+    target?.let { chat ->
+        val tabs = desktop.filter { it.workspaceId == chat.space.id }
+        val index = tabs.indexOfFirst { it.sessionId == chat.id }
+        val own = tabs.getOrNull(index)?.group
+        val groups = tabs.mapNotNull { it.group }.distinctBy { it.id }
+        var mode by remember { mutableStateOf("") }
+        var name by remember { mutableStateOf("") }
+        var color by remember { mutableIntStateOf(0) }
+        ModalBottomSheet(shape = soft, onDismissRequest = { target = null }, containerColor = panel) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
+                Text(chat.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                if (mode.isNotBlank()) {
+                    OutlinedTextField(name, { name = it.take(80) }, singleLine = true,
+                        label = { Text("Название группы") }, modifier = Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                        tones.forEachIndexed { i, tint ->
+                            Box(Modifier.weight(1f).height(44.dp).padding(2.dp)
+                                .background(tint.copy(alpha = .3f)).clickable { color = i },
+                                contentAlignment = Alignment.Center) {
+                                if (i == color) Icon(Icons.Default.Check, "Выбран цвет", tint = tint)
+                                else Box(Modifier.size(16.dp).background(tint))
+                            }
+                        }
+                    }
+                    Row {
+                        Button(shape = soft, enabled = name.isNotBlank() && vm.canEditTabs && !vm.busy,
+                            onClick = {
+                                vm.editTab(chat, mode, title = name.trim(), color = color)
+                                target = null
+                            }) { Text("Сохранить") }
+                        TextButton(shape = soft, onClick = { mode = "" }) { Text("Назад") }
+                    }
+                } else if (index < 0) {
+                    MenuRow("Открыть вкладку на ПК") { vm.editTab(chat, "open"); target = null }
+                } else {
+                    val peers = if (own == null) emptyList() else tabs.filter { it.group?.id == own.id }
+                    val start = if (own == null) index else tabs.indexOfFirst { it.group?.id == own.id }
+                    val end = if (own == null) index else tabs.indexOfLast { it.group?.id == own.id }
+                    val subject = if (own == null) "Вкладку" else "Группу"
+                    tabs.getOrNull(start - 1)?.let { prev ->
+                        MenuRow("$subject выше") { vm.editTab(chat,"blockBefore",prev.sessionId); target = null }
+                    }
+                    tabs.getOrNull(end + 1)?.let { next ->
+                        MenuRow("$subject ниже") { vm.editTab(chat,"blockAfter",next.sessionId); target = null }
+                    }
+                    val n = peers.indexOfFirst { it.sessionId == chat.id }
+                    peers.getOrNull(n - 1)?.let { prev ->
+                        MenuRow("Выше в группе") { vm.editTab(chat,"before",prev.sessionId); target = null }
+                    }
+                    peers.getOrNull(n + 1)?.let { next ->
+                        MenuRow("Ниже в группе") { vm.editTab(chat,"after",next.sessionId); target = null }
+                    }
+                    if (own != null) {
+                        MenuRow("Изменить группу «${own.title}»", tones[own.color]) {
+                            name = own.title; color = own.color; mode = "edit"
+                        }
+                        MenuRow("Исключить из группы") { vm.editTab(chat, "leave"); target = null }
+                    }
+                    MenuRow("Создать группу") { name = ""; color = groups.size % 6; mode = "create" }
+                    groups.filter { it.id != own?.id }.forEach { g ->
+                        MenuRow("В группу «${g.title}»", tones[g.color]) {
+                            vm.editTab(chat,"join",g.id); target = null
+                        }
+                    }
+                    MenuRow("Закрыть вкладку на ПК", MaterialTheme.colorScheme.error) {
+                        vm.editTab(chat,"close"); target = null
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        vm.assign(c, label)
-                        target = null
-                    }
-                ) {
-                    Text("Сохранить")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        vm.assign(c, "")
-                        target = null
-                    }
-                ) {
-                    Text("Без группы")
-                }
-            },
-        )
+            }
+        }
     }
+}
+
+@Composable
+private fun MenuRow(label: String, color: Color = mint, onClick: () -> Unit) {
+    HorizontalDivider(color = Color(0xFF293444))
+    Text(label, Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 13.dp), color = color)
 }
 
 @Composable
@@ -681,7 +728,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
         ) {
             items(listOf("") + peers) { name ->
                 FilterChip(selected = name == activePeer, onClick = { peer = name },
-                    shape = CircleShape, label = {
+                    shape = soft, label = {
                         Text(if (name.isEmpty()) "Все сессии" else name,
                             Modifier.widthIn(max = 200.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     })
@@ -704,7 +751,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                 Text("Выполнено $done из ${lines.size}", color = mint, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(progress = { done.toFloat() / lines.size },
-                    modifier = Modifier.fillMaxWidth().clip(CircleShape), trackColor = panel)
+                    modifier = Modifier.fillMaxWidth().clip(soft), trackColor = panel)
             }
         }
         if (lines.isEmpty() && partial.isBlank())
@@ -742,7 +789,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                         val open = vm.expanded[chat.id to entry.key] == true
                         // Reverse layout places the first item at the bottom.
                         if (open && entry.steps.size > 4) item(key = entry.key + "/end") {
-                            TextButton(onClick = { vm.toggle(chat.id, entry.key) }) {
+                            TextButton(shape = soft, onClick = { vm.toggle(chat.id, entry.key) }) {
                                 Icon(Icons.Default.KeyboardArrowUp, null)
                                 Text("Свернуть шаги")
                             }
@@ -774,7 +821,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                     item { Text("Последние 500 сообщений", color = muted, fontSize = 12.sp) }
             }
             val scrolled by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 250 } }
-            if (reverse && scrolled) FilledTonalIconButton(
+            if (reverse && scrolled) FilledTonalIconButton(shape = soft,
                 onClick = { scope.launch { state.animateScrollToItem(0) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
                 Icon(Icons.Default.KeyboardArrowDown, "К последнему сообщению")
@@ -792,13 +839,13 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(
+                TextButton(shape = soft,
                     onClick = { vm.control(chat, false) },
                     enabled = vm.online && vm.role != "viewer" && !vm.busy,
                 ) {
                     Text(if (chat.paused) "Продолжить" else "Пауза")
                 }
-                TextButton(
+                TextButton(shape = soft,
                     onClick = { stop = true },
                     enabled = vm.role != "viewer" && vm.online && !vm.busy,
                 ) {
@@ -836,7 +883,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                             unfocusedIndicatorColor = Color.Transparent,
                         ),
                 )
-                FilledIconButton(
+                FilledIconButton(shape = soft,
                     onClick = { vm.send(chat) },
                     enabled = vm.online && !vm.busy && draft.isNotBlank(),
                 ) {
@@ -845,12 +892,12 @@ private fun Conversation(vm: RailModel, chat: Chat) {
             }
     }
     if (stop)
-        AlertDialog(
+        AlertDialog(shape = soft,
             onDismissRequest = { stop = false },
             title = { Text("Остановить агента?") },
             text = { Text("Текущий ответ прервётся. Изменения файлов останутся.") },
             confirmButton = {
-                TextButton(
+                TextButton(shape = soft,
                     onClick = {
                         stop = false
                         vm.control(chat, true)
@@ -859,7 +906,7 @@ private fun Conversation(vm: RailModel, chat: Chat) {
                     Text("Остановить")
                 }
             },
-            dismissButton = { TextButton(onClick = { stop = false }) { Text("Отмена") } },
+            dismissButton = { TextButton(shape = soft, onClick = { stop = false }) { Text("Отмена") } },
         )
 }
 
@@ -881,7 +928,7 @@ private fun Message(line: Line) {
                     Modifier.padding(start = 24.dp)
                         .background(
                             Color(0xFF193D39),
-                            RoundedCornerShape(16.dp, 4.dp, 16.dp, 16.dp),
+                            soft,
                         )
                         .padding(12.dp)
                 else if (line.agent || line.label == "Агент") Modifier
@@ -905,7 +952,7 @@ private fun Dot(tint: Color) {
 
 @Composable
 private fun BadgeLetter(label: String, tint: Color) {
-    Box(Modifier.size(38.dp).background(tint.copy(alpha = .12f), RoundedCornerShape(13.dp)),
+    Box(Modifier.size(38.dp).background(tint.copy(alpha = .12f), soft),
         contentAlignment = Alignment.Center) {
         Text(label, color = tint, fontWeight = FontWeight.Bold, maxLines = 1)
     }
@@ -914,12 +961,12 @@ private fun BadgeLetter(label: String, tint: Color) {
 @Composable
 private fun BrandMark(side: Int = 36) {
     Image(androidx.compose.ui.res.painterResource(R.drawable.rail), null,
-        Modifier.size(side.dp).clip(RoundedCornerShape(28)))
+        Modifier.size(side.dp).clip(soft))
 }
 
 @Composable
 private fun Banner(title: String, sub: String) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+    Box(Modifier.fillMaxWidth().clip(soft)
         .background(Brush.linearGradient(listOf(Color(0xFF203347), Color(0xFF123831))))) {
         Canvas(Modifier.matchParentSize()) {
             val w = size.width
@@ -962,7 +1009,7 @@ private fun Fold(label: String, open: Boolean, tint: Color, onClick: () -> Unit)
 private fun Task(line: Line) {
     val tint = if (line.done) mint else if (line.label.endsWith("· В работе")) gold else muted
     Row(Modifier.fillMaxWidth().background(panel, soft).padding(14.dp)) {
-        Box(Modifier.size(22.dp).border(1.dp, tint, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(22.dp).border(1.dp, tint, soft), contentAlignment = Alignment.Center) {
             if (line.done) Icon(Icons.Default.Check, "Завершено", Modifier.size(16.dp), tint = mint)
             else if (tint == gold) Dot(gold)
         }
@@ -987,8 +1034,7 @@ private fun Exchange(line: Line) {
         SelectionContainer {
             Text(line.text, Modifier.fillMaxWidth(.93f)
                 .background(tint.copy(alpha = .11f),
-                    if (line.mine) RoundedCornerShape(18.dp, 4.dp, 18.dp, 18.dp)
-                    else RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp))
+                    soft)
                 .padding(14.dp), lineHeight = 23.sp)
         }
     }

@@ -121,6 +121,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         private set
     var project by mutableStateOf<Project?>(null)
         private set
+    var revision by mutableStateOf("")
+        private set
+    val canEditTabs get() = online && role == "developer" && revision.isNotEmpty()
     var desktop by mutableStateOf<List<DesktopTab>?>(null)
         private set
     var showAll by mutableStateOf(false)
@@ -131,7 +134,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private var dirty = false
     private var lastChat: String? = null
     private val fetched = mutableMapOf<Pair<String, Int>, Long>()
-    private var revision = 0L
+    private var pageRevision = 0L
     private var detail: Job? = null
     private var refreshJob: Job? = null
     private val history = linkedMapOf<Pair<String, Int>, List<Line>>()
@@ -212,6 +215,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         role = "viewer"
         directPrompts = false
         allProjects = false
+        revision = ""
         ready = false
         listing?.cancel()
         refreshJob?.cancel()
@@ -409,6 +413,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         val id = data.optString("sessionId")
         when (channel) {
             "desktop.tabs" -> {
+                revision = data.optString("revision")
                 data.optJSONArray("tabs")?.let { desktop = desktopTabs(it) }
             }
             "session.state" -> {
@@ -574,7 +579,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
 
     fun select(chat: Chat?, page: Int = 0) {
         delayedDetail?.cancel()
-        revision++
+        pageRevision++
         current = chat
         tab = page
         partial = ""
@@ -592,7 +597,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         val chat = current ?: return
         if (!online || !ready || detail?.isActive == true) return
         val page = tab
-        val version = ++revision
+        val version = ++pageRevision
         if (page == 0) lastChat = chat.id
         detail =
             viewModelScope.launch {
@@ -648,7 +653,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: Exception) {
                     report(e)
                 } finally {
-                    if (version == revision) detailLoading = false
+                    if (version == pageRevision) detailLoading = false
                 }
             }
     }
@@ -667,6 +672,17 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun editTab(chat: Chat, op: String, target: String? = null, title: String? = null,
+        color: Int? = null, folded: Boolean? = null) = action {
+        if (!canEditTabs) return@action
+        val params = chat.params().put("revision", revision).put("op", op)
+        target?.let { params.put("target", it) }
+        title?.let { params.put("title", it) }
+        color?.let { params.put("color", it) }
+        folded?.let { params.put("folded", it) }
+        call("desktop.edit", params)
+    }
+
     fun create(space: Space?) = action {
         val res =
             (if (space == null) call("chat.create")
@@ -677,6 +693,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         val created = Chat(res.getString("sessionId"), where, "Новый чат")
         chats = listOf(created) + chats.filterNot { it.id == created.id }
         select(created)
+        if (canEditTabs) call("desktop.edit",created.params().put("revision",revision).put("op","open"))
         refreshJob?.cancel()
         refreshRows()
     }
