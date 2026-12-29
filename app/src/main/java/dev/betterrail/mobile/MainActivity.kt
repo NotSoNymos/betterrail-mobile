@@ -934,7 +934,7 @@ private fun Message(line: Line) {
                         .padding(12.dp)
                 else if (line.agent || line.label == "Агент") Modifier
                 else Modifier.background(panel, soft).padding(12.dp)
-            Text(
+            if (line.agent || line.label == "Агент") AgentMarkdown(line.text) else Text(
                 line.text,
                 shape,
                 lineHeight = 23.sp,
