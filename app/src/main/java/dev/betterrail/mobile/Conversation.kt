@@ -73,19 +73,12 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                     fontSize = 12.sp,
                 )
             }
-            IconButton(onClick = vm::loadPage, enabled = vm.online && !vm.detailLoading) {
-                Icon(Icons.Default.Refresh, "Обновить")
-            }
         }
         if (!typing)
             RailTabs(listOf("Чат", "Задачи", "Intercom"), vm.tab) {
                 focus.clearFocus()
                 vm.select(chat, it)
             }
-        Box(Modifier.fillMaxWidth().height(2.dp)) {
-            if (vm.detailLoading && vm.items.isNotEmpty())
-                LinearProgressIndicator(Modifier.fillMaxSize())
-        }
         val all = vm.items
         var peer by remember { mutableStateOf("") }
         val peers =
@@ -137,7 +130,7 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
         if (vm.tab == 1 && lines.isNotEmpty()) PlanSummary(lines)
         if (lines.isEmpty() && partial.isBlank())
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (vm.detailLoading) CircularProgressIndicator()
+                if (vm.detailLoading) Spacer(Modifier.size(1.dp))
                 else
                     EmptyPane(
                         listOf("Начните диалог", "План пока пуст", "Переписки пока нет")[vm.tab],

@@ -100,6 +100,23 @@ internal fun plan(p: JSONObject): List<Line> = buildList {
     p.optJSONArray("groups")?.rows()?.forEachIndexed { i, group -> items(group, group.optString("title").ifBlank { "План ${i+1}" },i+1) }
 }
 
+internal fun patchMessages(items: List<Line>, r: JSONObject): List<Line> {
+    val keep = r.optInt("keep", 0)
+    require(keep in 0..items.size)
+    return items.take(keep) + r.getJSONArray("messages").rows().map {
+        val role = it.optString("role")
+        val label =
+            when (role) {
+                "user" -> "Вы"
+                "assistant" -> "Агент"
+                "toolResult" -> it.optString("toolName", "Инструмент")
+                else -> "Система"
+            }
+        Line(label, it.optString("content"), role == "user",
+            tool = role == "toolResult", agent = role == "assistant")
+    }
+}
+
 internal fun hasDirectPrompts(caps: JSONObject): Boolean =
     checkedRole(caps) == "developer" && caps.opt("directPrompts") == true
 
@@ -122,6 +139,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private var tunnel: Tunnel? = null
     private var seq = 0L
     private val pending = mutableMapOf<String, CompletableDeferred<JSONObject>>()
+    private val writer = kotlinx.coroutines.sync.Mutex()
     private val slots = kotlinx.coroutines.sync.Semaphore(8)
     private val prefs = app.getSharedPreferences("navigation", Context.MODE_PRIVATE)
     var projects by mutableStateOf(emptyList<Project>())
@@ -137,6 +155,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private var listing: Job? = null
     private var delayedDetail: Job? = null
     private var ready = false
+    private var live = false
     private var restore = false
     private var dirty = false
     private val fetched = mutableMapOf<Pair<String, Int>, Long>()
@@ -230,6 +249,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
 
     private fun reset(clear: Boolean = true) {
         online = false
+        live = false
+        pageRevision++
+        detailLoading = false
         role = "viewer"
         clearActions()
         directPrompts = false
@@ -390,6 +412,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         role = checkedRole(caps)
                         directPrompts = hasDirectPrompts(caps)
                         allProjects = caps.getBoolean("allProjects")
+                        live = caps.optInt("livePages") == 1
+                        link.live = live
+                        retry = 1000L
                         online = true
                         connectionHint = "Переподключение…"
                         refresh()
@@ -432,6 +457,13 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private fun event(channel: String, data: JSONObject) {
         val id = data.optString("sessionId")
         when (channel) {
+            "live.page" -> {
+                val chat = current ?: return
+                if (live && id == chat.id && data.optLong("token") == pageRevision) {
+                    applyPage(chat, tab, data.get("result"), data.optBoolean("commit"))
+                    detailLoading = false
+                }
+            }
             "desktop.tabs" -> {
                 revision = data.optString("revision")
                 data.optJSONArray("tabs")?.let { desktop = desktopTabs(it) }
@@ -452,7 +484,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             "pi.event" ->
-                if (id == current?.id)
+                if (id == current?.id && (!live || data.optLong("token") == pageRevision))
                     when (data.optString("type")) {
                         "text_delta" ->
                             if (tab == 0)
@@ -477,8 +509,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 refreshJob?.cancel()
                 refreshJob =
                     viewModelScope.launch {
-                        delay(900)
-                        if (channel == "session.created") refreshRows() else refresh()
+                        delay(130)
+                        refresh()
                     }
             }
         }
@@ -492,8 +524,13 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         try {
             check(link === tunnel && online)
             pending[key] = reply
-            withContext(Dispatchers.IO) {
-                link.send(obj("id" to key, "method" to method, "params" to params))
+            writer.lock()
+            try {
+                withContext(Dispatchers.IO) {
+                    link.send(obj("id" to key, "method" to method, "params" to params))
+                }
+            } finally {
+                writer.unlock()
             }
             val result = withTimeout(40000) { reply.await() }
             check(link === tunnel && online)
@@ -542,14 +579,15 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
             try {
                 do {
                     dirty = false
-                    if (directory || projects.isEmpty() || !ready && project == null) {
-                        projects = (call("project.list") as JSONArray).rows().map {
+                    val wanted = project?.id ?: prefs.getString("project", null)
+                    val snapshot = if (live) call("mobile.start",obj("projectId" to wanted)) as JSONObject else null
+                    if (snapshot != null || directory || projects.isEmpty() || !ready && project == null) {
+                        projects = (snapshot?.getJSONArray("projects") ?: call("project.list") as JSONArray).rows().map {
                             val loose = it.optString("kind") == "chats"
                             Project(it.getString("id"), if (loose) "Личные чаты"
                                 else it.optString("name").ifBlank { it.getString("id") }, loose)
                         }
                     }
-                    val wanted = project?.id ?: prefs.getString("project", null)
                     val selected = projects.find { it.id == wanted } ?: projects.firstOrNull()
                     if (project?.id != selected?.id) {
                         select(null)
@@ -558,13 +596,18 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         ready = false
                     }
                     project = selected
-                    if (selected == null) return@launch
-                    val work = if (!directory && ready && spaces.isNotEmpty()) spaces else
-                        (call("workspace.list", obj("projectId" to selected.id)) as JSONArray).rows().map {
+                    if (selected == null) { ready = false; chats = emptyList(); spaces = emptyList(); return@launch }
+                    val work = if (snapshot == null && !directory && ready && spaces.isNotEmpty()) spaces else
+                        (snapshot?.getJSONArray("spaces") ?: call("workspace.list", obj("projectId" to selected.id)) as JSONArray).rows().map {
                             Space(it.getString("id"), if (selected.loose) selected.name
                                 else it.optString("name").ifBlank { selected.name }, selected.loose)
                         }
-                    val rows = coroutineScope {
+                    val rows = if (snapshot != null) {
+                        val index = work.associateBy { it.id }
+                        snapshot.getJSONArray("rows").rows().mapNotNull { row ->
+                            index[row.optString("workspaceId")]?.let { summary(row, it) }
+                        }.sortedByDescending { it.updated }
+                    } else coroutineScope {
                         work.map { w -> async {
                             (call("session.list", obj("workspaceId" to w.id)) as JSONArray)
                                 .rows().map { summary(it, w) }
@@ -579,10 +622,11 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         if (found == null) select(null)
                         else {
                             current = found
-                            if (restore) loadPage()
+                            if (restore) { partial = ""; loadPage() }
                         }
                     }
                     restore = false
+                    if (snapshot != null) continue
                     val states = (call("session.stateList") as JSONArray).rows()
                         .associateBy { it.optString("sessionId") }
                     chats = chats.map { it.state(states[it.id]?.optJSONObject("state")) }
@@ -597,7 +641,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun schedulePage() {
-        if (!online || current == null) return
+        if (live || !online || current == null) return
         delayedDetail?.cancel()
         delayedDetail = viewModelScope.launch {
             delay(700)
@@ -607,6 +651,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun select(chat: Chat?, page: Int = 0) {
+        if (online && live && chat == null && current != null) viewModelScope.launch {
+            try { call("mobile.leave") } catch (e: Exception) { report(e) }
+        }
         delayedDetail?.cancel()
         pageRevision++
         clearActions()
@@ -619,7 +666,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         restore = chat != null && !ready
         if (chat == null || !ready) return
         val time = fetched[chat.id to page]
-        if (time == null || SystemClock.elapsedRealtime() - time > 10000 ||
+        if (live || time == null || SystemClock.elapsedRealtime() - time > 10000 ||
             (page == 0 && (lastChat != chat.id || chat.active))) loadPage()
         else if (page == 0) suggestions = lastSteps
     }
@@ -641,53 +688,46 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     val response =
                         call(
                             listOf("session.getMessages", "todo.list", "session.intercom")[page],
-                            chat.params(),
+                            chat.params().apply { if (live) put("token",version) },
                         )
                     ensureActive()
-                    val result =
-                        when (page) {
-                            0 -> {
-                                val r = response as JSONObject
-                                val updated = summary(r.getJSONObject("summary"), chat.space)
-                                update(updated)
-                                ask = if (directPrompts) readAsk(r, updated.callId) else null
-                                val steps = r.optJSONArray("suggestions")
-                                suggestions = if (!updated.active && steps != null && role == "developer")
-                                    List(steps.length()) { steps.getString(it) } else emptyList()
-                                lastChat = chat.id
-                                lastSteps = suggestions
-                                r.getJSONArray("messages").rows().map {
-                                    val role = it.optString("role")
-                                    val label =
-                                        when (role) {
-                                            "user" -> "Вы"
-                                            "assistant" -> "Агент"
-                                            "toolResult" -> it.optString("toolName", "Инструмент")
-                                            else -> "Система"
-                                        }
-                                    Line(label, it.optString("content"), role == "user",
-                                        tool = role == "toolResult", agent = role == "assistant")
-                                }
-                            }
-                            1 -> plan(response as JSONObject)
-                            else -> (response as JSONArray).rows().map(::intercomLine)
-                        }
-                    if (page == 0) partial = ""
-                    items = result
-                    fetched[chat.id to page] = SystemClock.elapsedRealtime()
-                    history[chat.id to page] = result
-                    while (history.size > 8) {
-                        val evicted = history.keys.first()
-                        history.remove(evicted)
-                        fetched.remove(evicted)
-                        if (evicted.second == 0) expanded.keys.removeAll { it.first == evicted.first }
-                    }
+                    if (!live && version == pageRevision) applyPage(chat, page, response, true)
                 } catch (e: Exception) {
                     report(e)
                 } finally {
                     if (version == pageRevision) detailLoading = false
                 }
             }
+    }
+
+    private fun applyPage(chat: Chat, page: Int, response: Any, commit: Boolean) {
+        val result =
+            when (page) {
+                0 -> {
+                    val r = response as JSONObject
+                    val updated = summary(r.getJSONObject("summary"), chat.space)
+                    update(updated)
+                    ask = if (directPrompts) readAsk(r, updated.callId) else null
+                    val steps = r.optJSONArray("suggestions")
+                    suggestions = if (!updated.active && steps != null && role == "developer")
+                        List(steps.length()) { steps.getString(it) } else emptyList()
+                    lastChat = chat.id
+                    lastSteps = suggestions
+                    patchMessages(items, r)
+                }
+                1 -> plan(response as JSONObject)
+                else -> (response as JSONArray).rows().map(::intercomLine)
+            }
+        if (page == 0 && commit) partial = ""
+        items = result
+        fetched[chat.id to page] = SystemClock.elapsedRealtime()
+        history[chat.id to page] = result
+        while (history.size > 8) {
+            val evicted = history.keys.first()
+            history.remove(evicted)
+            fetched.remove(evicted)
+            if (evicted.second == 0) expanded.keys.removeAll { it.first == evicted.first }
+        }
     }
 
     private fun action(block: suspend () -> Unit) {
