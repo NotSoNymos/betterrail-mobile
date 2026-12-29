@@ -8,8 +8,8 @@ import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import android.os.SystemClock
+
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,6 +18,8 @@ internal fun obj(vararg fields: Pair<String, Any?>) =
     JSONObject().apply { fields.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } }
 
 internal fun JSONArray.rows() = List(length()) { getJSONObject(it) }
+
+internal data class Project(val id: String, val name: String, val loose: Boolean)
 
 internal data class Space(val id: String, val name: String, val loose: Boolean)
 
@@ -33,6 +35,8 @@ internal data class Chat(
     val question: Boolean = false,
     val model: String = "",
 ) {
+    val active get() = running || paused || question || queue > 0
+
     fun params() = obj("sessionId" to id, "workspaceId" to space.id)
 
     fun state(s: JSONObject?) =
@@ -40,7 +44,7 @@ internal data class Chat(
         else
             copy(
                 running = s.optString("execution") == "running",
-                paused = s.optBoolean("modelPaused"),
+                paused = s.optBoolean("modelPaused") || s.optBoolean("loopPaused"),
                 run = if (s.isNull("runId")) null else s.optString("runId"),
                 queue = s.optInt("queuedCount"),
                 question = !s.isNull("needsInput"),
@@ -112,7 +116,20 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private var seq = 0L
     private val pending = mutableMapOf<String, CompletableDeferred<JSONObject>>()
     private val slots = kotlinx.coroutines.sync.Semaphore(8)
-    private val reload = Mutex()
+    private val prefs = app.getSharedPreferences("navigation", Context.MODE_PRIVATE)
+    var projects by mutableStateOf(emptyList<Project>())
+        private set
+    var project by mutableStateOf<Project?>(null)
+        private set
+    var showAll by mutableStateOf(false)
+    private var listing: Job? = null
+    private var delayedDetail: Job? = null
+    private var ready = false
+    private var restore = false
+    private var dirty = false
+    private var lastChat: String? = null
+    private val fetched = mutableMapOf<Pair<String, Int>, Long>()
+    private var revision = 0L
     private var detail: Job? = null
     private var refreshJob: Job? = null
     private val history = linkedMapOf<Pair<String, Int>, List<Line>>()
@@ -188,15 +205,28 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         if (connection?.isActive != true) profile?.let { connect(it) }
     }
 
-    private fun reset() {
+    private fun reset(clear: Boolean = true) {
         online = false
         role = "viewer"
         directPrompts = false
         allProjects = false
+        ready = false
+        listing?.cancel()
         refreshJob?.cancel()
+        delayedDetail?.cancel()
         detail?.cancel()
+        fetched.clear()
+        lastChat = null
         pending.values.toList().forEach { it.completeExceptionally(IOException()) }
         pending.clear()
+        if (!clear) {
+            restore = current != null
+            return
+        }
+        restore = false
+        project = null
+        projects = emptyList()
+        showAll = false
         history.clear()
         expanded.clear()
         drafts.clear()
@@ -299,6 +329,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         lock()
         if (profile != null) {
             device.clear()
+            prefs.edit().clear().apply()
             profile = null
             groups.edit().clear().apply()
             group.clear()
@@ -334,7 +365,6 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         allProjects = caps.getBoolean("allProjects")
                         online = true
                         connectionHint = "Переподключение…"
-                        retry = 1000
                         refresh()
 
                         while (isActive) {
@@ -358,7 +388,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         if (epoch == generation) {
                             tunnel?.close()
                             tunnel = null
-                            reset()
+                            reset(clear = false)
                         }
                     }
                     delay(retry)
@@ -379,7 +409,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 val old = chats.find { it.id == id } ?: current?.takeIf { it.id == id } ?: return
                 val next = old.state(data.optJSONObject("state"))
                 update(next)
-                if (current?.id == id && old.running && !next.running) loadPage()
+                if (current?.id == id && old.running && !next.running) schedulePage()
             }
             "pi.event" ->
                 if (id == current?.id)
@@ -389,19 +419,26 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                                 partial = (partial + data.optString("delta")).takeLast(48000)
                         "message_end",
                         "agent_settled",
-                        "agent_end" -> loadPage()
+                        "agent_end" -> schedulePage()
                     }
             "session.created",
             "session.deleted",
             "workspace.created",
             "workspace.removed",
             "project.updated" -> {
-                if (channel == "session.deleted" && id == current?.id) select(null)
+                if (channel == "session.deleted") {
+                    if (id == current?.id) select(null)
+                    chats = chats.filterNot { it.id == id }
+                    history.keys.removeAll { it.first == id }
+                    fetched.keys.removeAll { it.first == id }
+                    drafts.remove(id)
+                    return
+                }
                 refreshJob?.cancel()
                 refreshJob =
                     viewModelScope.launch {
-                        delay(600)
-                        refresh()
+                        delay(900)
+                        if (channel == "session.created") refreshRows() else refresh()
                     }
             }
         }
@@ -437,86 +474,120 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
             error = if (e is RemoteError) e.message else "Нет ответа от ПК. Проверьте подключение."
     }
 
-    fun refresh() {
+    fun choose(next: Project) {
+        if (next.id == project?.id) return
+        listing?.cancel()
+        select(null)
+        ready = false
+        restore = false
+        spaces = emptyList()
+        chats = emptyList()
+        project = next
+        prefs.edit().putString("project", next.id).apply()
+        fetch(false)
+    }
+
+    fun refresh() = fetch(true)
+
+    private fun refreshRows() = fetch(false)
+
+    private fun fetch(directory: Boolean) {
         if (!online) return
-        viewModelScope.launch {
-            reload.withLock {
-                loading = true
-                try {
-                    val projects = (call("project.list") as JSONArray).rows()
-                    val work = coroutineScope {
-                        projects
-                            .map { p ->
-                                async {
-                                    val loose = p.optString("kind") == "chats"
-                                    (call("workspace.list", obj("projectId" to p.getString("id")))
-                                            as JSONArray)
-                                        .rows()
-                                        .map {
-                                            val label =
-                                                if (loose) "Личные чаты"
-                                                else
-                                                    listOf(
-                                                            p.optString("name"),
-                                                            it.optString("name"),
-                                                        )
-                                                        .distinct()
-                                                        .filter { s -> s.isNotBlank() }
-                                                        .joinToString(" / ")
-                                            Space(it.getString("id"), label, loose)
-                                        }
-                                }
-                            }
-                            .awaitAll()
-                            .flatten()
-                    }
-                    spaces = work
-                    val rows = coroutineScope {
-                        work
-                            .map { w ->
-                                async {
-                                    (call("session.list", obj("workspaceId" to w.id)) as JSONArray)
-                                        .rows()
-                                        .map { summary(it, w) }
-                                }
-                            }
-                            .awaitAll()
-                            .flatten()
-                    }
-                    val states =
-                        (call("session.stateList") as JSONArray).rows().associateBy {
-                            it.optString("sessionId")
+        if (listing?.isActive == true) {
+            dirty = true
+            return
+        }
+        listing = viewModelScope.launch {
+            loading = true
+            try {
+                do {
+                    dirty = false
+                    if (directory || projects.isEmpty() || !ready && project == null) {
+                        projects = (call("project.list") as JSONArray).rows().map {
+                            val loose = it.optString("kind") == "chats"
+                            Project(it.getString("id"), if (loose) "Личные чаты"
+                                else it.optString("name").ifBlank { it.getString("id") }, loose)
                         }
-                    chats =
-                        rows
-                            .map { it.state(states[it.id]?.optJSONObject("state")) }
-                            .sortedByDescending { it.updated }
-                    current?.let { old ->
-                        chats.firstOrNull { it.id == old.id }?.let { current = it } ?: select(null)
                     }
-                } catch (e: Exception) {
-                    report(e)
-                } finally {
-                    loading = false
-                }
+                    val wanted = project?.id ?: prefs.getString("project", null)
+                    val selected = projects.find { it.id == wanted } ?: projects.firstOrNull()
+                    if (project?.id != selected?.id) {
+                        select(null)
+                        spaces = emptyList()
+                        chats = emptyList()
+                        ready = false
+                    }
+                    project = selected
+                    if (selected == null) return@launch
+                    val work = if (!directory && ready && spaces.isNotEmpty()) spaces else
+                        (call("workspace.list", obj("projectId" to selected.id)) as JSONArray).rows().map {
+                            Space(it.getString("id"), if (selected.loose) selected.name
+                                else it.optString("name").ifBlank { selected.name }, selected.loose)
+                        }
+                    val rows = coroutineScope {
+                        work.map { w -> async {
+                            (call("session.list", obj("workspaceId" to w.id)) as JSONArray)
+                                .rows().map { summary(it, w) }
+                        } }.awaitAll().flatten().sortedByDescending { it.updated }
+                    }
+                    ensureActive()
+                    spaces = work
+                    chats = rows
+                    ready = true
+                    current?.let { old ->
+                        val found = rows.find { it.id == old.id }
+                        if (found == null) select(null)
+                        else {
+                            current = found
+                            if (restore) loadPage()
+                        }
+                    }
+                    restore = false
+                    val states = (call("session.stateList") as JSONArray).rows()
+                        .associateBy { it.optString("sessionId") }
+                    chats = chats.map { it.state(states[it.id]?.optJSONObject("state")) }
+                    current?.let { old -> chats.find { it.id == old.id }?.let { current = it } }
+                } while (dirty)
+            } catch (e: Exception) {
+                report(e)
+            } finally {
+                if (listing === coroutineContext[Job] || !online) loading = false
             }
         }
     }
 
+    private fun schedulePage() {
+        if (!online || current == null) return
+        delayedDetail?.cancel()
+        delayedDetail = viewModelScope.launch {
+            delay(700)
+            detail?.join()
+            loadPage()
+        }
+    }
+
     fun select(chat: Chat?, page: Int = 0) {
+        delayedDetail?.cancel()
+        revision++
         current = chat
         tab = page
         partial = ""
         items = history[chat?.id.orEmpty() to page].orEmpty()
         detail?.cancel()
-        if (chat != null) loadPage()
+        detailLoading = false
+        restore = chat != null && !ready
+        if (chat == null || !ready) return
+        val time = fetched[chat.id to page]
+        if (time == null || SystemClock.elapsedRealtime() - time > 10000 ||
+            (page == 0 && lastChat != chat.id)) loadPage()
     }
 
     fun loadPage() {
         val chat = current ?: return
-        if (!online) return
+        if (!online || !ready || detail?.isActive == true) return
         val page = tab
-        detail?.cancel()
+        val version = ++revision
+        if (page == 0) lastChat = chat.id
         detail =
             viewModelScope.launch {
                 detailLoading = true
@@ -560,16 +631,18 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         }
                     if (page == 0) partial = ""
                     items = result
+                    fetched[chat.id to page] = SystemClock.elapsedRealtime()
                     history[chat.id to page] = result
                     while (history.size > 8) {
                         val evicted = history.keys.first()
                         history.remove(evicted)
+                        fetched.remove(evicted)
                         if (evicted.second == 0) expanded.keys.removeAll { it.first == evicted.first }
                     }
                 } catch (e: Exception) {
                     report(e)
                 } finally {
-                    detailLoading = false
+                    if (version == revision) detailLoading = false
                 }
             }
     }
@@ -595,8 +668,11 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 as JSONObject
         val where =
             space ?: Space(res.getJSONObject("workspace").getString("id"), "Личные чаты", true)
-        select(Chat(res.getString("sessionId"), where, "Новый чат"))
-        refresh()
+        val created = Chat(res.getString("sessionId"), where, "Новый чат")
+        chats = listOf(created) + chats.filterNot { it.id == created.id }
+        select(created)
+        refreshJob?.cancel()
+        refreshRows()
     }
 
     fun send(chat: Chat) = action {
@@ -606,7 +682,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         if (result.optString("disposition") == "needs_input") error = "Агент ждёт ответа на ПК."
         else {
             if (drafts[chat.id] == text) drafts.remove(chat.id)
-            if (current?.id == chat.id) loadPage()
+            if (current?.id == chat.id) schedulePage()
         }
     }
 
@@ -618,7 +694,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 "session.toggleModelPause",
                 p.put("runId", chat.run ?: JSONObject.NULL).put("paused", !chat.paused),
             )
-        refresh()
+        schedulePage()
     }
 
     override fun onCleared() {

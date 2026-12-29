@@ -343,93 +343,84 @@ private fun Pairing(vm: RailModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Inbox(vm: RailModel) {
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("") }
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     var newChat by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var forget by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Chat?>(null) }
     val groups = vm.chats.mapNotNull { vm.group[it.id]?.takeIf(String::isNotBlank) }.distinct()
-    val shown =
-        vm.chats.filter { c ->
-            val group = vm.group[c.id].orEmpty()
-            (filter.isEmpty() || filter == group || (filter == "\u0002" && c.question) || (filter == "\u0001" && c.running)) &&
-                listOf(c.title, c.space.name, group).any { it.contains(query, true) }
-        }
-    Column(Modifier.fillMaxHeight().then(gutter)) {
-        Spacer(Modifier.height(12.dp))
+    val shown = remember(vm.chats, vm.showAll) {
+        if (vm.showAll) vm.chats else vm.chats.filter { it.active }
+    }
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            ModalDrawerSheet(drawerContainerColor = panel, windowInsets = WindowInsets(0)) {
+                Text("Проекты", Modifier.padding(20.dp), fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    items(vm.projects, key = { it.id }) { project ->
+                        NavigationDrawerItem(
+                            label = { Text(project.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            selected = vm.project?.id == project.id,
+                            onClick = {
+                                if (vm.online) vm.choose(project)
+                                scope.launch { drawer.close() }
+                            },
+                        )
+                    }
+                }
+                TextButton(onClick = { settings = true; scope.launch { drawer.close() } },
+                    modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    Icon(Icons.Default.Settings, null)
+                    Text("Подключение", Modifier.padding(start = 10.dp))
+                }
+            }
+        },
+    ) {
+    Column(Modifier.fillMaxHeight().padding(horizontal = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BrandMark()
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f).clickable { settings = true }) {
-                Text("BetterRail", fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton(onClick = { scope.launch { drawer.open() } }) {
+                Icon(Icons.Default.Menu, "Проекты")
+            }
+            Column(Modifier.weight(1f).clickable { scope.launch { drawer.open() } }) {
+                Text(vm.project?.name ?: "Проекты", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (vm.online) "На связи" else vm.connectionHint,
                     color = if (vm.online) mint else gold, fontSize = 12.sp, maxLines = 1)
             }
             IconButton(onClick = vm::refresh, enabled = vm.online && !vm.loading) {
                 Icon(Icons.Default.Refresh, "Обновить")
             }
-            IconButton(onClick = { settings = true }) {
-                Icon(Icons.Default.Settings, "Подключение")
-            }
             if (vm.role == "developer")
-                FilledIconButton(onClick = { newChat = true }, enabled = vm.online && !vm.busy) {
+                FilledIconButton(onClick = {
+                    if (vm.project?.loose == true && vm.allProjects) vm.create(null)
+                    else if (vm.spaces.size == 1) vm.create(vm.spaces.single())
+                    else newChat = true
+                }, enabled = vm.online && !vm.busy && !vm.loading) {
                     Icon(Icons.Default.Add, "Новый чат")
                 }
         }
-        Spacer(Modifier.height(14.dp))
-        OutlinedTextField(
-            query,
-            { query = it },
-            placeholder = { Text("Чат, группа или проект") },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, null) },
-            modifier = Modifier.fillMaxWidth(),
-            shape = soft,
-            colors =
-                OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = Color.Transparent,
-                    unfocusedContainerColor = panel,
-                ),
-        )
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(vertical = 8.dp),
-        ) {
-            items(listOf("", "\u0002", "\u0001") + groups) { g ->
-                FilterChip(
-                    filter == g,
-                    { filter = g },
-                    shape = CircleShape,
-                    leadingIcon = if (g.isEmpty()) null else ({
-                        Dot(when (g) {
-                            "\u0002" -> blue
-                            "\u0001" -> mint
-                            else -> palette[Math.floorMod(g.hashCode(), palette.size)]
-                        })
-                    }),
-                    label = {
-                        Text(
-                            when (g) {
-                                "" -> "Все  ${vm.chats.size}"
-                                "\u0002" -> "Ждут ответа  ${vm.chats.count { it.question }}"
-                                "\u0001" -> "В работе  ${vm.chats.count { it.running }}"
-                                else -> g
-                            }
-                        )
-                    },
-                )
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text((if (vm.showAll) "Все чаты" else "Активные") + " · " + shown.size,
+                Modifier.weight(1f), color = muted, fontSize = 14.sp)
+            TextButton(onClick = { vm.showAll = !vm.showAll }) {
+                Text(if (vm.showAll) "Только активные" else "Показать все (${vm.chats.size})")
             }
         }
-        if (vm.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Box(Modifier.fillMaxWidth().height(2.dp)) {
+            if (vm.loading) LinearProgressIndicator(Modifier.fillMaxSize())
+        }
         if (shown.isEmpty() && !vm.loading)
             Text(
                 if (!vm.online) "Ожидаем компьютер. Проверьте, что Remote запущен."
-                else if (vm.chats.isEmpty()) "Начните новый чат кнопкой +." else "Чаты не найдены",
+                else if (vm.projects.isEmpty()) "Нет доступных проектов"
+                else if (vm.chats.isEmpty()) "В проекте пока нет чатов."
+                else "Нет активных чатов. Нажмите «Показать все», чтобы открыть историю.",
                 color = muted,
                 modifier = Modifier.padding(vertical = 24.dp),
             )
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             items(shown, key = { it.id }) { c ->
                 val g = vm.group[c.id].orEmpty()
                 val tint =
@@ -445,33 +436,31 @@ private fun Inbox(vm: RailModel) {
                             }
                         )
                         .clickable { vm.select(c) }
-                        .padding(start = 12.dp, top = 13.dp, bottom = 13.dp),
+                        .padding(start = 10.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BadgeLetter(g.ifBlank { c.space.name }.ifBlank { c.title }.take(1).uppercase(), tint)
-                    Spacer(Modifier.width(12.dp))
+                    val accent = when {
+                        c.question -> blue
+                        c.paused -> gold
+                        c.running || c.queue > 0 -> mint
+                        else -> muted.copy(alpha = .4f)
+                    }
+                    Dot(accent)
+                    Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(
-                            c.title,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            val status = when {
-                                c.question -> "Ждёт ответа"
-                                c.paused -> "Пауза"
-                                c.running -> "В работе"
-                                else -> ""
-                            }
-                            if (status.isNotEmpty()) {
-                                val accent = if (c.question) blue else if (c.paused) gold else mint
-                                Dot(accent)
-                                Text(status, Modifier.padding(horizontal = 6.dp), color = accent, fontSize = 12.sp)
-                            }
-                            Text(listOf(g, c.space.name).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-                                color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                        Text(c.title, fontWeight = FontWeight.Medium, fontSize = 15.sp,
+                            lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val status = when {
+                            c.question -> "Ждёт ответа"
+                            c.paused -> "Пауза"
+                            c.running -> "В работе"
+                            c.queue > 0 -> "Очередь · ${c.queue}"
+                            else -> ""
                         }
+                        val meta = listOf(status, g, c.space.name.takeIf { vm.spaces.size > 1 }.orEmpty(), c.model)
+                            .filter(String::isNotBlank).distinct().joinToString(" · ")
+                        if (meta.isNotEmpty()) Text(meta, color = if (c.active) accent else if (g.isNotBlank()) tint else muted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, lineHeight = 16.sp)
                     }
                     IconButton(onClick = { target = c }) {
                         Icon(Icons.Default.MoreVert, "Группа чата", tint = muted)
@@ -480,13 +469,14 @@ private fun Inbox(vm: RailModel) {
             }
         }
     }
+    }
     if (newChat)
         AlertDialog(
             onDismissRequest = { newChat = false },
             title = { Text("Где начать чат?") },
             text = {
                 LazyColumn {
-                    if (vm.allProjects)
+                    if (vm.allProjects && vm.project?.loose == true)
                         item {
                             TextButton(
                                 onClick = {
@@ -497,7 +487,7 @@ private fun Inbox(vm: RailModel) {
                                 Text("Без проекта")
                             }
                         }
-                    items(vm.spaces.filterNot { it.loose }) { w ->
+                    items(vm.spaces) { w ->
                         TextButton(
                             onClick = {
                                 newChat = false
@@ -574,7 +564,6 @@ private fun Inbox(vm: RailModel) {
                     onClick = {
                         vm.assign(c, label)
                         target = null
-                        filter = ""
                     }
                 ) {
                     Text("Сохранить")
@@ -585,7 +574,6 @@ private fun Inbox(vm: RailModel) {
                     onClick = {
                         vm.assign(c, "")
                         target = null
-                        filter = ""
                     }
                 ) {
                     Text("Без группы")
@@ -896,18 +884,8 @@ private fun BadgeLetter(label: String, tint: Color) {
 
 @Composable
 private fun BrandMark(side: Int = 36) {
-    Canvas(Modifier.size(side.dp).background(mint, RoundedCornerShape(32))) {
-        val u = size.width / 10f
-        val path = Path().apply {
-            moveTo(3*u, 2.5f*u)
-            lineTo(3*u, 7.5f*u)
-            moveTo(3*u, 6*u)
-            cubicTo(3*u, 4*u, 7*u, 6*u, 7*u, 2.5f*u)
-        }
-        drawPath(path, bg, style = Stroke(.72f*u))
-        for (pt in listOf(Offset(3*u,2.5f*u),Offset(3*u,7.5f*u),Offset(7*u,2.5f*u)))
-            drawCircle(bg, .95f*u, pt)
-    }
+    Image(androidx.compose.ui.res.painterResource(R.drawable.rail), null,
+        Modifier.size(side.dp).clip(RoundedCornerShape(28)))
 }
 
 @Composable
