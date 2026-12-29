@@ -9,8 +9,8 @@ android {
         applicationId 'dev.betterrail.mobile'
         minSdk 29
         targetSdk 35
-        versionCode 90501
-        versionName '9.5.1-preview'
+        versionCode 90502
+        versionName '9.5.2-preview'
     }
     buildFeatures { compose true }
     compileOptions {

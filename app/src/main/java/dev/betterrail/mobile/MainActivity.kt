@@ -350,9 +350,12 @@ private fun Inbox(vm: RailModel) {
     var forget by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Chat?>(null) }
     val groups = vm.chats.mapNotNull { vm.group[it.id]?.takeIf(String::isNotBlank) }.distinct()
-    val shown = remember(vm.chats, vm.showAll) {
-        if (vm.showAll) vm.chats else vm.chats.filter { it.active }
+    val blocks = remember(vm.chats, vm.desktop, vm.showAll) {
+        tabBlocks(vm.chats, vm.desktop.orEmpty(), vm.showAll)
     }
+    val count = blocks.sumOf { it.chats.size }
+    val overrides = remember(vm.project?.id, vm.desktop) { mutableStateMapOf<String, Boolean>() }
+    val tones = listOf(blue, Color(0xFFCAB2F0), mint, gold, Color(0xFFE9A7AD), Color(0xFF75D9E7))
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
@@ -402,29 +405,53 @@ private fun Inbox(vm: RailModel) {
                 }
         }
         Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text((if (vm.showAll) "Все чаты" else "Активные") + " · " + shown.size,
+            Text((if (vm.showAll) "Все чаты" else "Вкладки ПК") + " · " + count,
                 Modifier.weight(1f), color = muted, fontSize = 14.sp)
             TextButton(onClick = { vm.showAll = !vm.showAll }) {
-                Text(if (vm.showAll) "Только активные" else "Показать все (${vm.chats.size})")
+                Text(if (vm.showAll) "Вкладки ПК" else "Показать все (${vm.chats.size})")
             }
         }
         Box(Modifier.fillMaxWidth().height(2.dp)) {
             if (vm.loading) LinearProgressIndicator(Modifier.fillMaxSize())
         }
-        if (shown.isEmpty() && !vm.loading)
+        if (blocks.isEmpty() && !vm.loading)
             Text(
                 if (!vm.online) "Ожидаем компьютер. Проверьте, что Remote запущен."
                 else if (vm.projects.isEmpty()) "Нет доступных проектов"
                 else if (vm.chats.isEmpty()) "В проекте пока нет чатов."
-                else "Нет активных чатов. Нажмите «Показать все», чтобы открыть историю.",
+                else if (vm.desktop == null) "Ждём список вкладок ПК. Откройте BetterRail в браузере со скриптом синхронизации или нажмите «Показать все»."
+                else "В этом проекте нет открытых вкладок ПК.",
                 color = muted,
                 modifier = Modifier.padding(vertical = 24.dp),
             )
         LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            items(shown, key = { it.id }) { c ->
-                val g = vm.group[c.id].orEmpty()
-                val tint =
-                    palette[Math.floorMod(g.ifBlank { c.space.name }.hashCode(), palette.size)]
+            blocks.forEach { block ->
+                val desktopGroup = block.group
+                val folded = desktopGroup != null && !vm.showAll &&
+                    (overrides[desktopGroup.id] ?: desktopGroup.folded)
+                if (desktopGroup != null) {
+                    item(key = "header:" + block.chats.first().id) {
+                        val tint = tones[desktopGroup.color]
+                        val pending = block.chats.count { it.question }
+                        Row(Modifier.fillMaxWidth().clip(soft).background(tint.copy(alpha = .16f))
+                            .clickable(enabled = !vm.showAll) { overrides[desktopGroup.id] = !folded }
+                            .heightIn(min = 44.dp).padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (!vm.showAll) Icon(if (folded) Icons.Default.KeyboardArrowDown
+                                else Icons.Default.KeyboardArrowUp, if (folded) "Развернуть" else "Свернуть",
+                                tint = tint)
+                            Text(desktopGroup.title, Modifier.weight(1f).padding(horizontal = 8.dp),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = tint,
+                                fontWeight = FontWeight.SemiBold)
+                            if (pending > 0) Text("Ждут: $pending  ", color = blue, fontSize = 12.sp)
+                            Text(block.chats.size.toString(), color = tint)
+                        }
+                    }
+                }
+                if (!folded) items(block.chats, key = { it.id }) { c ->
+                val g = if (vm.showAll && desktopGroup == null) vm.group[c.id].orEmpty() else ""
+                val tint = desktopGroup?.let { tones[it.color] }
+                    ?: palette[Math.floorMod(g.ifBlank { c.space.name }.hashCode(), palette.size)]
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(soft)
@@ -432,11 +459,12 @@ private fun Inbox(vm: RailModel) {
                             when {
                                 vm.current?.id == c.id -> tint.copy(alpha = .18f)
                                 c.question -> Color(0xFF172A42)
+                                desktopGroup != null -> tint.copy(alpha = .08f)
                                 else -> panel
                             }
                         )
                         .clickable { vm.select(c) }
-                        .padding(start = 10.dp, top = 3.dp, bottom = 3.dp),
+                        .heightIn(min = 48.dp).padding(start = 10.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val accent = when {
@@ -462,9 +490,10 @@ private fun Inbox(vm: RailModel) {
                         if (meta.isNotEmpty()) Text(meta, color = if (c.active) accent else if (g.isNotBlank()) tint else muted,
                             maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, lineHeight = 16.sp)
                     }
-                    IconButton(onClick = { target = c }) {
+                    if (vm.showAll && desktopGroup == null) IconButton(onClick = { target = c }) {
                         Icon(Icons.Default.MoreVert, "Группа чата", tint = muted)
-                    }
+                    } else Spacer(Modifier.width(10.dp))
+                }
                 }
             }
         }

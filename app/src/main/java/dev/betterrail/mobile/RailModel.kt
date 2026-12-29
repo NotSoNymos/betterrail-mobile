@@ -121,6 +121,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         private set
     var project by mutableStateOf<Project?>(null)
         private set
+    var desktop by mutableStateOf<List<DesktopTab>?>(null)
+        private set
     var showAll by mutableStateOf(false)
     private var listing: Job? = null
     private var delayedDetail: Job? = null
@@ -226,6 +228,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         restore = false
         project = null
         projects = emptyList()
+        desktop = null
         showAll = false
         history.clear()
         expanded.clear()
@@ -405,6 +408,9 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private fun event(channel: String, data: JSONObject) {
         val id = data.optString("sessionId")
         when (channel) {
+            "desktop.tabs" -> {
+                data.optJSONArray("tabs")?.let { desktop = desktopTabs(it) }
+            }
             "session.state" -> {
                 val old = chats.find { it.id == id } ?: current?.takeIf { it.id == id } ?: return
                 val next = old.state(data.optJSONObject("state"))
