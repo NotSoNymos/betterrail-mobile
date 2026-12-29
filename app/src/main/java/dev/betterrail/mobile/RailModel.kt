@@ -66,6 +66,9 @@ internal data class Line(
     val at: Long = 0,
     val messageId: String = "",
     val replyTo: String = "",
+    val historyIndex: Int = -1,
+    val block: String = "",
+    val stepTotal: Int = 0,
 )
 
 internal fun summary(s: JSONObject, w: Space): Chat {
@@ -103,7 +106,8 @@ internal fun plan(p: JSONObject): List<Line> = buildList {
 internal fun patchMessages(items: List<Line>, r: JSONObject): List<Line> {
     val keep = r.optInt("keep", 0)
     require(keep in 0..items.size)
-    return items.take(keep) + r.getJSONArray("messages").rows().map {
+    val start = r.optInt("first", -1)
+    return items.take(keep) + r.getJSONArray("messages").rows().mapIndexed { index, it ->
         val role = it.optString("role")
         val label =
             when (role) {
@@ -113,8 +117,20 @@ internal fun patchMessages(items: List<Line>, r: JSONObject): List<Line> {
                 else -> "Система"
             }
         Line(label, it.optString("content"), role == "user",
-            tool = role == "toolResult", agent = role == "assistant")
+            tool = role == "toolResult", agent = role == "assistant",
+            block = if (role == "steps") it.getString("block") else "",
+            stepTotal = if (role == "steps") it.getInt("count") else 0,
+            historyIndex = if (start < 0) -1 else start + keep + index)
     }
+}
+
+internal fun prependMessages(items: List<Line>, page: JSONObject): List<Line> {
+    val end = page.getInt("before")
+    val first = page.getInt("first")
+    require(end == items.firstOrNull()?.historyIndex && first in 0 until end)
+    val rows = patchMessages(emptyList(), page)
+    require(rows.size == end - first && rows.size <= 50)
+    return rows + items
 }
 
 internal fun hasDirectPrompts(caps: JSONObject): Boolean =
@@ -213,6 +229,81 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     var partial by mutableStateOf("")
         private set
 
+    var olderLoading by mutableStateOf(false)
+        private set
+    var olderFailed by mutableStateOf(false)
+        private set
+    var firstMessage by mutableIntStateOf(0)
+        private set
+    private var olderJob: Job? = null
+
+    // Resolve only the chunks visible inside an expanded group. Cache by content, not position.
+    private val stepCache = mutableStateMapOf<Triple<String,String,Int>, List<Line>>()
+    private val stepOrder = ArrayDeque<Triple<String,String,Int>>()
+    private val inFlight = mutableSetOf<Pair<Long, Triple<String,String,Int>>>()
+    private val failed = mutableStateMapOf<Triple<String,String,Int>, Boolean>()
+
+    private fun chunk(chat: Chat, group: Line, index: Int) =
+        Triple(chat.id, group.block, index / 100 * 100)
+
+    fun step(chat: Chat, group: Line, index: Int) =
+        stepCache[chunk(chat, group, index)]?.getOrNull(index % 100)
+
+    fun stepFailed(chat: Chat, group: Line, index: Int) =
+        failed[chunk(chat, group, index)] == true
+
+    fun loadSteps(chat: Chat, group: Line, index: Int) {
+        if (!online || !ready || !live || tab != 0 || current?.id != chat.id || detailLoading) return
+        val key = chunk(chat, group, index)
+        val version = pageRevision
+        val request = version to key
+        if (key in stepCache || !inFlight.add(request)) return
+        failed.remove(key)
+        viewModelScope.launch {
+            try {
+                val response = call("mobile.steps", chat.params().put("token",version)
+                    .put("index",group.historyIndex).put("block",group.block).put("offset",key.third)
+                ) as JSONObject
+                if (version != pageRevision) return@launch
+                val lines = patchMessages(emptyList(), response)
+                require(lines.size == minOf(100, group.stepTotal - key.third))
+                stepCache[key] = lines
+                stepOrder.addLast(key)
+                while (stepOrder.size > 64) stepCache.remove(stepOrder.removeFirst())
+            } catch (e: Exception) {
+                if (version == pageRevision) failed[key] = true
+            } finally {
+                inFlight.remove(request)
+            }
+        }
+    }
+
+    private fun resetPaging() {
+        failed.clear()
+        olderJob?.cancel()
+        olderLoading = false
+        olderFailed = false
+        firstMessage = 0
+    }
+
+    fun older() {
+        val chat = current ?: return
+        if (!online || tab != 0 || !live || firstMessage <= 0 || olderLoading) return
+        val version = pageRevision
+        val end = firstMessage
+        olderLoading = true
+        olderFailed = false
+        olderJob = viewModelScope.launch {
+            try {
+                call("mobile.older", chat.params().put("token", version).put("before", end))
+            } catch (e: Exception) {
+                if (version == pageRevision && firstMessage == end && online) olderFailed = true
+            } finally {
+                if (version == pageRevision) olderLoading = false
+            }
+        }
+    }
+
     var detailLoading by mutableStateOf(false)
         private set
 
@@ -251,6 +342,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         online = false
         live = false
         pageRevision++
+        resetPaging()
         detailLoading = false
         role = "viewer"
         clearActions()
@@ -277,6 +369,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         desktop = null
         showAll = false
         history.clear()
+        stepCache.clear()
+        stepOrder.clear()
         expanded.clear()
         drafts.clear()
         chats = emptyList()
@@ -457,6 +551,14 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private fun event(channel: String, data: JSONObject) {
         val id = data.optString("sessionId")
         when (channel) {
+            "live.older" -> {
+                if (live && tab == 0 && current?.id == id && data.optLong("token") == pageRevision) {
+                    items = prependMessages(items, data)
+                    firstMessage = data.getInt("first")
+                    olderFailed = false
+                    history[id to 0] = items.takeLast(500)
+                }
+            }
             "live.page" -> {
                 val chat = current ?: return
                 if (live && id == chat.id && data.optLong("token") == pageRevision) {
@@ -503,6 +605,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     chats = chats.filterNot { it.id == id }
                     history.keys.removeAll { it.first == id }
                     fetched.keys.removeAll { it.first == id }
+                    stepCache.keys.removeAll { it.first == id }
+                    stepOrder.removeAll { it.first == id }
                     drafts.remove(id)
                     return
                 }
@@ -656,6 +760,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         }
         delayedDetail?.cancel()
         pageRevision++
+        resetPaging()
         clearActions()
         current = chat
         tab = page
@@ -688,7 +793,10 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     val response =
                         call(
                             listOf("session.getMessages", "todo.list", "session.intercom")[page],
-                            chat.params().apply { if (live) put("token",version) },
+                            chat.params().apply {
+                                if (live) put("token",version)
+                                if (live && page == 0) put("paged", true)
+                            },
                         )
                     ensureActive()
                     if (!live && version == pageRevision) applyPage(chat, page, response, true)
@@ -713,6 +821,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         List(steps.length()) { steps.getString(it) } else emptyList()
                     lastChat = chat.id
                     lastSteps = suggestions
+                    firstMessage = r.optInt("first", 0)
                     patchMessages(items, r)
                 }
                 1 -> plan(response as JSONObject)
@@ -721,7 +830,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         if (page == 0 && commit) partial = ""
         items = result
         fetched[chat.id to page] = SystemClock.elapsedRealtime()
-        history[chat.id to page] = result
+        history[chat.id to page] = if (page == 0) result.takeLast(500) else result
         while (history.size > 8) {
             val evicted = history.keys.first()
             history.remove(evicted)

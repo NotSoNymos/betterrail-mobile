@@ -113,9 +113,21 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                 if (activePeer.isEmpty()) all else all.filter { it.peer == activePeer }
             }
         val partial = vm.partial
-        val pageStates = remember { List(3) { LazyListState() } }
+        val pageStates = remember(chat.id) { List(3) { LazyListState() } }
         val state = pageStates[vm.tab]
         LaunchedEffect(peer) { if (vm.tab == 2) state.scrollToItem(0) }
+        // The list is reversed. Older rows are at the high-index end.
+        LaunchedEffect(chat.id, state, vm.tab) {
+            if (vm.tab != 0) return@LaunchedEffect
+            snapshotFlow {
+                val layout = state.layoutInfo
+                val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val nearTop = last >= 0 && last >= layout.totalItemsCount - 5
+                if (nearTop && !vm.olderFailed && !vm.olderLoading &&
+                    (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0))
+                    vm.firstMessage else 0
+            }.collect { if (it > 0) vm.older() }
+        }
         val reverse = vm.tab != 1
         val display =
             remember(lines, vm.tab) {
@@ -173,12 +185,14 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                         }
                     if (partial.isNotBlank()) item { Message(Line("Агент", partial)) }
                     display.forEach { entry ->
-                        if (entry.steps.isEmpty()) {
+                        val group = entry.line
+                        val total = if (group.block.isEmpty()) entry.steps.size else group.stepTotal
+                        if (total == 0) {
                             item(key = entry.key) { Message(entry.line) }
                         } else {
                             val open = vm.expanded[chat.id to entry.key] == true
                             // Reverse layout places the first item at the bottom.
-                            if (open && entry.steps.size > 4)
+                            if (open && total > 4)
                                 item(key = entry.key + "/end") {
                                     TextButton(
                                         shape = soft,
@@ -190,12 +204,23 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                                 }
                             if (open)
                                 items(
-                                    entry.steps.size,
-                                    key = { "${entry.key}/${entry.steps.lastIndex - it}" },
+                                    total,
+                                    key = { "${entry.key}/${total - 1 - it}" },
                                 ) { index ->
-                                    val n = entry.steps.lastIndex - index
+                                    val n = total - 1 - index
                                     val id = "${entry.key}/$n"
-                                    val line = entry.steps[n]
+                                    val line = if (group.block.isEmpty()) entry.steps[n]
+                                        else vm.step(chat, group, n)
+                                    if (line == null) {
+                                        val error = vm.stepFailed(chat, group, n)
+                                        LaunchedEffect(group.block, n, vm.online, vm.detailLoading, error) {
+                                            if (!error) vm.loadSteps(chat, group, n)
+                                        }
+                                        TextButton(enabled = error, onClick = { vm.loadSteps(chat, group, n) }) {
+                                            Text("${n + 1}. " + if (error) "Повторить загрузку" else "…", color = muted)
+                                        }
+                                        return@items
+                                    }
                                     val show = vm.expanded[chat.id to id] == true
                                     Column(
                                         Modifier.fillMaxWidth()
@@ -226,15 +251,25 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                                             if (count > 1) "$name ×$count" else name
                                         }
                                 val label =
-                                    stepCount(entry.steps.size) +
+                                    stepCount(total) +
                                         "  ·  " +
-                                        names.joinToString(", ", limit = 3)
+                                        (if (group.block.isEmpty()) names.joinToString(", ", limit = 3) else group.text)
                                 Fold(label, open, mint) { vm.toggle(chat.id, entry.key) }
                             }
                         }
                     }
-                    if (vm.tab == 0 && lines.size >= 500)
-                        item { Text("Последние 500 сообщений", color = muted, fontSize = 12.sp) }
+                    if (vm.tab == 0 && vm.firstMessage > 0)
+                        item(key = "history-start") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = vm::older, enabled = !vm.olderLoading) {
+                                    Text(when {
+                                        vm.olderFailed -> "Повторить загрузку"
+                                        vm.olderLoading -> "Загружаем историю…"
+                                        else -> "Ранние сообщения"
+                                    }, color = muted, fontSize = 12.sp)
+                                }
+                            }
+                        }
                 }
                 val scrolled by
                     remember(state) {

@@ -6,6 +6,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionPanelsTest {
+    @Test fun collapsedStepsOccupyOneRow() {
+        val messages = JSONArray()
+            .put(obj("role" to "user", "content" to "Начало"))
+            .put(obj("role" to "steps", "count" to 723, "content" to "read ×723", "block" to "group"))
+            .put(obj("role" to "assistant", "content" to "Готово"))
+        val entries = timeline(patchMessages(emptyList(), obj("first" to 500, "messages" to messages)))
+        assertEquals(3, entries.size)
+        assertEquals(723, entries[1].line.stepTotal)
+        assertEquals(501, entries[1].line.historyIndex)
+        assertTrue(entries[1].steps.isEmpty())
+        assertEquals("group", entries[1].line.block)
+    }
+
+    @Test fun olderRowsRetainAnchorsAndLiveTail() {
+        val repeat = obj("role" to "user", "content" to "ещё")
+        fun page(first:Int) = obj("first" to first, "messages" to JSONArray().put(repeat))
+        val tail = patchMessages(emptyList(), page(1))
+        val older = page(0).put("before", 1)
+        val both = prependMessages(tail, older)
+        assertEquals(timeline(tail).last().key, timeline(both).last().key)
+        assertEquals(2, timeline(both).map { it.key }.distinct().size)
+        val updated = patchMessages(both, page(0).put("keep",2))
+        assertEquals(listOf(0,1,2), updated.map { it.historyIndex })
+        assertThrows(IllegalArgumentException::class.java) { prependMessages(both, older) }
+    }
+
     @Test
     fun liveSuffixAndReconnection() {
         val old = listOf(Line("Вы", "first", mine = true), Line("Агент", "old"))

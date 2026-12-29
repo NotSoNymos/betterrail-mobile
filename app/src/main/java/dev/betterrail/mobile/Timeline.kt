@@ -7,6 +7,10 @@ internal data class Entry(val key: String, val line: Line, val steps: List<Line>
 internal fun timeline(lines: List<Line>): List<Entry> = buildList {
     val counts = mutableMapOf<String, Int>()
     fun append(line: Line, steps: List<Line> = emptyList()) {
+        if (line.historyIndex >= 0) {
+            add(Entry("history:" + line.historyIndex, line, steps))
+            return
+        }
         val base = (if (steps.isEmpty()) "text" else "steps") +
             ":" + line.label.hashCode() + ":" + line.text.hashCode()
         val n = counts.getOrDefault(base, 0)
