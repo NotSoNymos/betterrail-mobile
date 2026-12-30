@@ -160,13 +160,13 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                     }
             }
             RailTabs(
-                listOf("Вкладки ПК  $count", "Все чаты  ${vm.chats.size}"),
+                listOf("Вкладки ПК  $count", if (vm.allLoaded) "Все чаты  ${vm.chats.size}" else "Все чаты"),
                 if (vm.showAll) 1 else 0,
             ) {
-                vm.showAll = it == 1
+                vm.showChats(it == 1)
             }
             Box(Modifier.fillMaxWidth().height(2.dp)) {
-                if (vm.loading) LinearProgressIndicator(Modifier.fillMaxSize())
+                if (vm.loading && blocks.isEmpty()) LinearProgressIndicator(Modifier.fillMaxSize())
             }
             if (blocks.isEmpty()) {
                 if (vm.loading) EmptyPane("Загружаем чаты", "Ожидаем ответ ПК", Modifier.weight(1f))
@@ -175,14 +175,14 @@ internal fun Inbox(vm: RailModel, listState: LazyListState = rememberLazyListSta
                         when {
                             !vm.online -> "Нет связи с ПК"
                             vm.projects.isEmpty() -> "Нет доступных проектов"
-                            vm.chats.isEmpty() -> "Здесь пока нет чатов"
+                            vm.allLoaded && vm.chats.isEmpty() -> "Здесь пока нет чатов"
                             vm.revision.isBlank() -> "Окно ПК не подключено"
                             else -> "Нет открытых вкладок"
                         },
                         when {
                             !vm.online -> "Проверьте подключение и службу Remote Host."
                             vm.projects.isEmpty() -> "Проверьте права устройства в BetterRail."
-                            vm.chats.isEmpty() && vm.role == "developer" ->
+                            vm.allLoaded && vm.chats.isEmpty() && vm.role == "developer" ->
                                 "Нажмите + вверху, чтобы начать диалог."
                             vm.chats.isEmpty() -> "Выберите другой проект через меню."
                             else ->

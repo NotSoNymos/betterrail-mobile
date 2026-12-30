@@ -107,7 +107,9 @@ internal fun patchMessages(items: List<Line>, r: JSONObject): List<Line> {
     val keep = r.optInt("keep", 0)
     require(keep in 0..items.size)
     val start = r.optInt("first", -1)
-    return items.take(keep) + r.getJSONArray("messages").rows().mapIndexed { index, it ->
+    val messages = r.getJSONArray("messages")
+    if (keep == items.size && messages.length() == 0) return items
+    return items.take(keep) + messages.rows().mapIndexed { index, it ->
         val role = it.optString("role")
         val label =
             when (role) {
@@ -131,6 +133,12 @@ internal fun prependMessages(items: List<Line>, page: JSONObject): List<Line> {
     val rows = patchMessages(emptyList(), page)
     require(rows.size == end - first && rows.size <= 50)
     return rows + items
+}
+
+internal fun projectRows(rows: JSONArray) = rows.rows().map {
+    val loose = it.optString("kind") == "chats"
+    Project(it.getString("id"), if (loose) "Личные чаты"
+        else it.optString("name").ifBlank { it.getString("id") }, loose)
 }
 
 internal fun hasDirectPrompts(caps: JSONObject): Boolean =
@@ -168,6 +176,17 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     var desktop by mutableStateOf<List<DesktopTab>?>(null)
         private set
     var showAll by mutableStateOf(false)
+        private set
+    var allLoaded by mutableStateOf(false)
+        private set
+    private var fastDirectory = false
+    private val previews = linkedMapOf<String, Pair<List<Space>, List<Chat>>>()
+
+    fun showChats(all: Boolean) {
+        showAll = all
+        if (all && !allLoaded) fetch(false)
+    }
+
     private var listing: Job? = null
     private var delayedDetail: Job? = null
     private var ready = false
@@ -178,7 +197,10 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private var pageRevision = 0L
     private var detail: Job? = null
     private var refreshJob: Job? = null
-    private val history = linkedMapOf<Pair<String, Int>, List<Line>>()
+    val history = ReadingCache { id ->
+        fetched.keys.removeAll { it.first == id }
+        expanded.keys.removeAll { it.first == id }
+    }
     val expanded = mutableStateMapOf<Pair<String, String>, Boolean>()
     fun toggle(chat: String, key: String) {
         val id = chat to key
@@ -288,7 +310,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
 
     fun older() {
         val chat = current ?: return
-        if (!online || tab != 0 || !live || firstMessage <= 0 || olderLoading) return
+        if (!online || !ready || detailLoading || tab != 0 || !live || firstMessage <= 0 || olderLoading) return
         val version = pageRevision
         val end = firstMessage
         olderLoading = true
@@ -341,6 +363,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     private fun reset(clear: Boolean = true) {
         online = false
         live = false
+        fastDirectory = false
+        previews.clear()
         pageRevision++
         resetPaging()
         detailLoading = false
@@ -368,6 +392,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         projects = emptyList()
         desktop = null
         showAll = false
+        allLoaded = false
         history.clear()
         stepCache.clear()
         stepOrder.clear()
@@ -507,6 +532,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                         directPrompts = hasDirectPrompts(caps)
                         allProjects = caps.getBoolean("allProjects")
                         live = caps.optInt("livePages") == 1
+                        fastDirectory = live && caps.optBoolean("fastDirectory")
                         link.live = live
                         retry = 1000L
                         online = true
@@ -556,7 +582,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     items = prependMessages(items, data)
                     firstMessage = data.getInt("first")
                     olderFailed = false
-                    history[id to 0] = items.takeLast(500)
+                    history.save(current ?: return, 0, items)
                 }
             }
             "live.page" -> {
@@ -566,9 +592,17 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     detailLoading = false
                 }
             }
+            "mobile.projects" -> projects = projectRows(data.getJSONArray("projects"))
             "desktop.tabs" -> {
+                val previous = desktop.orEmpty().map { it.workspaceId to it.sessionId }.toSet()
                 revision = data.optString("revision")
                 data.optJSONArray("tabs")?.let { desktop = desktopTabs(it) }
+                if (fastDirectory && !allLoaded && (data.optBoolean("unlisted") ||
+                    (ready && !loading && desktop.orEmpty().any { row ->
+                        spaces.any { it.id == row.workspaceId } &&
+                            (row.workspaceId to row.sessionId) !in previous &&
+                            chats.none { it.id == row.sessionId }
+                    }))) fetch(false)
             }
             "session.state" -> {
                 val old = chats.find { it.id == id } ?: current?.takeIf { it.id == id } ?: return
@@ -603,13 +637,14 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 if (channel == "session.deleted") {
                     if (id == current?.id) select(null)
                     chats = chats.filterNot { it.id == id }
-                    history.keys.removeAll { it.first == id }
-                    fetched.keys.removeAll { it.first == id }
+                    history.remove(id)
+                    previews.clear()
                     stepCache.keys.removeAll { it.first == id }
                     stepOrder.removeAll { it.first == id }
                     drafts.remove(id)
                     return
                 }
+                previews.clear()
                 refreshJob?.cancel()
                 refreshJob =
                     viewModelScope.launch {
@@ -658,11 +693,21 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     fun choose(next: Project) {
         if (next.id == project?.id) return
         listing?.cancel()
+        val previous = project
+        if (previous != null && ready) {
+            previews.remove(previous.id)
+            val open = desktop.orEmpty().mapTo(hashSetOf()) { it.sessionId }
+            previews[previous.id] = spaces to chats.filter { it.id in open }
+            while (previews.size > 8) previews.remove(previews.keys.first())
+        }
         select(null)
         ready = false
         restore = false
-        spaces = emptyList()
-        chats = emptyList()
+        showAll = false
+        allLoaded = false
+        val preview = previews[next.id]
+        spaces = preview?.first.orEmpty()
+        chats = preview?.second.orEmpty()
         project = next
         prefs.edit().putString("project", next.id).apply()
         fetch(false)
@@ -684,14 +729,18 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                 do {
                     dirty = false
                     val wanted = project?.id ?: prefs.getString("project", null)
-                    val snapshot = if (live) call("mobile.start",obj("projectId" to wanted)) as JSONObject else null
+                    val snapshot = if (live) call("mobile.start",obj(
+                        "projectId" to wanted,
+                        "early" to (fastDirectory && projects.isEmpty()),
+                        "reuse" to (fastDirectory && !directory),
+                        "openOnly" to (fastDirectory && !showAll),
+                        "active" to current?.params(),
+                    )) as JSONObject else null
+                    ensureActive()
                     if (snapshot != null || directory || projects.isEmpty() || !ready && project == null) {
-                        projects = (snapshot?.getJSONArray("projects") ?: call("project.list") as JSONArray).rows().map {
-                            val loose = it.optString("kind") == "chats"
-                            Project(it.getString("id"), if (loose) "Личные чаты"
-                                else it.optString("name").ifBlank { it.getString("id") }, loose)
-                        }
+                        projects = projectRows(snapshot?.getJSONArray("projects") ?: call("project.list") as JSONArray)
                     }
+                    allLoaded = snapshot?.optBoolean("openOnly") != true
                     val selected = projects.find { it.id == wanted } ?: projects.firstOrNull()
                     if (project?.id != selected?.id) {
                         select(null)
@@ -765,7 +814,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         current = chat
         tab = page
         partial = ""
-        items = history[chat?.id.orEmpty() to page].orEmpty()
+        items = if (chat == null) emptyList() else history.page(chat, page)
+        if (page == 0) firstMessage = items.firstOrNull()?.historyIndex?.coerceAtLeast(0) ?: 0
         detail?.cancel()
         detailLoading = false
         restore = chat != null && !ready
@@ -795,7 +845,11 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                             listOf("session.getMessages", "todo.list", "session.intercom")[page],
                             chat.params().apply {
                                 if (live) put("token",version)
-                                if (live && page == 0) put("paged", true)
+                                if (live && page == 0) {
+                                    put("paged", true)
+                                    put("stamped", true)
+                                    history.resume(chat)?.let { put("resume", it) }
+                                }
                             },
                         )
                     ensureActive()
@@ -830,13 +884,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         if (page == 0 && commit) partial = ""
         items = result
         fetched[chat.id to page] = SystemClock.elapsedRealtime()
-        history[chat.id to page] = if (page == 0) result.takeLast(500) else result
-        while (history.size > 8) {
-            val evicted = history.keys.first()
-            history.remove(evicted)
-            fetched.remove(evicted)
-            if (evicted.second == 0) expanded.keys.removeAll { it.first == evicted.first }
-        }
+        history.save(chat, page, result, (response as? JSONObject)?.optString("stamp").orEmpty())
     }
 
     private fun action(block: suspend () -> Unit) {
