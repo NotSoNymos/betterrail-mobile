@@ -113,20 +113,37 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                 if (activePeer.isEmpty()) all else all.filter { it.peer == activePeer }
             }
         val partial = vm.partial
-        val pageStates = remember(chat.id) { List(3) { LazyListState() } }
-        val state = pageStates[vm.tab]
-        LaunchedEffect(peer) { if (vm.tab == 2) state.scrollToItem(0) }
+        val page = vm.tab
+        val state = remember(chat.id, page) {
+            val position = vm.history.position(chat, page)
+            LazyListState(position.index, position.offset)
+        }
+        DisposableEffect(chat.id, page, state) {
+            onDispose {
+                vm.history.rememberPosition(chat, page,
+                    Viewport(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset))
+            }
+        }
+        var previousPeer by remember { mutableStateOf(peer) }
+        LaunchedEffect(peer) {
+            if (page == 2 && previousPeer != peer) state.scrollToItem(0)
+            previousPeer = peer
+        }
         // The list is reversed. Older rows are at the high-index end.
         LaunchedEffect(chat.id, state, vm.tab) {
             if (vm.tab != 0) return@LaunchedEffect
+            var moved = false
             snapshotFlow {
                 val layout = state.layoutInfo
                 val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
                 val nearTop = last >= 0 && last >= layout.totalItemsCount - 5
-                if (nearTop && !vm.olderFailed && !vm.olderLoading &&
+                if (nearTop && !vm.olderFailed && !vm.olderLoading && !vm.detailLoading &&
                     (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0))
-                    vm.firstMessage else 0
-            }.collect { if (it > 0) vm.older() }
+                    vm.firstMessage to state.isScrollInProgress else 0 to state.isScrollInProgress
+            }.collect { (before, scrolling) ->
+                if (scrolling) moved = true
+                if (moved && before > 0) vm.older()
+            }
         }
         val reverse = vm.tab != 1
         val display =

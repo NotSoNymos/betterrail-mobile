@@ -9,3 +9,8 @@ R9.2 requires security=2, a known role and an explicit allProjects flag. The hos
 R9.2.1 shows the normal composer for developer grants with directPrompts=true. Older hosts and grants display the legacy approval notice. Reconnect never repeats a write.
 
 R9.4.1 permits signing TLS provider digests in Android Keystore. New invitations use a v3 alias even after a failed v2 attempt. Store the key version together with the profile. Reconnecting to an existing profile without a version uses v2. Expose the confirmation code only after inner TLS, ALPN and pin verification and the invitation proof write. Show failure stages and exception types without raw exception messages or invitations.
+
+R9.8.4. The unlocked model owns bounded, memory-only history and viewport caches. A stamped
+history may be reused after a host prefix check. Old hosts can still send full snapshots.
+Project previews are provisional until the current tunnel verifies membership. All cached
+content and reading positions are discarded when locked.
