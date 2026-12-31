@@ -42,7 +42,7 @@ class SecureScanner : com.journeyapps.barcodescanner.CaptureActivity() {
 
 class MainActivity : ComponentActivity() {
     private val vm by viewModels<RailModel>()
-    private var unlocked by mutableStateOf(false)
+    private val unlocked get() = vm.authenticated
     private var reason by mutableStateOf("")
     private var auth: CancellationSignal? = null
     private var invitation: String? = null
@@ -62,23 +62,13 @@ class MainActivity : ComponentActivity() {
 
     private fun unlockNow() {
         if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) return
-        unlocked = true
+        vm.authenticated = true
         reason = ""
-        window.decorView.removeCallbacks(timeout)
-        window.decorView.postDelayed(timeout, 240000)
         consumeInvitation()
     }
 
-    private val timeout = Runnable { lock() }
-
-    private fun lock() {
-        window.decorView.removeCallbacks(timeout)
-        unlocked = false
-        vm.lock()
-    }
-
     override fun onStop() {
-        lock()
+        if (!isChangingConfigurations) vm.lock()
         super.onStop()
     }
 

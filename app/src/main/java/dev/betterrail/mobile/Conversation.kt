@@ -34,6 +34,11 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun Conversation(vm: RailModel, chat: Chat) {
+    val preview = vm.mockup
+    if (preview != null) {
+        MockupScreen(preview, vm::closeMockup)
+        return
+    }
     var stop by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -72,6 +77,19 @@ internal fun Conversation(vm: RailModel, chat: Chat) {
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 12.sp,
                 )
+            }
+            if (vm.tab == 0 && vm.previewTitle.isNotEmpty()) {
+                TextButton(onClick = vm::openMockup, enabled = vm.online && !vm.previewLoading, shape = soft) {
+                    Text(if (vm.previewLoading) "Открываю…" else "Макет")
+                }
+            }
+        }
+        if (vm.pageFailed) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Не удалось обновить чат", Modifier.weight(1f), color = gold, fontSize = 13.sp)
+                TextButton(onClick = vm::retryPage, enabled = vm.online && !vm.detailLoading, shape = soft) {
+                    Text("Повторить")
+                }
             }
         }
         if (!typing)

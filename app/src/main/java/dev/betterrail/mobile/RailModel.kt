@@ -150,6 +150,50 @@ internal fun checkedRole(caps: JSONObject): String {
 }
 
 internal class RailModel(app: Application) : AndroidViewModel(app) {
+    var authenticated by mutableStateOf(false)
+    var previewTitle by mutableStateOf("")
+        private set
+    var previewLoading by mutableStateOf(false)
+        private set
+    var mockup by mutableStateOf<Mockup?>(null)
+        private set
+    var pageFailed by mutableStateOf(false)
+        private set
+    private var previewJob: Job? = null
+    private val recovery = PageRecovery()
+
+    fun closeMockup() {
+        previewJob?.cancel()
+        previewJob = null
+        mockup = null
+        previewLoading = false
+    }
+
+    fun openMockup() {
+        val chat = current ?: return
+        if (!online || previewTitle.isEmpty() || previewLoading) return
+        val version = pageRevision
+        previewLoading = true
+        previewJob = viewModelScope.launch {
+            try {
+                val r = call("mobile.preview", chat.params().put("token", version)) as JSONObject
+                ensureActive()
+                if (version == pageRevision && current?.id == chat.id)
+                    mockup = Mockup(r.getString("title"), r.getString("content"), r.optBoolean("svg"))
+            } catch (e: Exception) {
+                report(e)
+            } finally {
+                if (previewJob == coroutineContext[Job]) previewLoading = false
+            }
+        }
+    }
+
+    fun retryPage() {
+        recovery.reset()
+        pageFailed = false
+        loadPage()
+    }
+
     private val device = Device(app)
     private val groups = app.getSharedPreferences("groups", Context.MODE_PRIVATE)
     private val http =
@@ -384,7 +428,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
         pending.values.toList().forEach { it.completeExceptionally(IOException()) }
         pending.clear()
         if (!clear) {
-            restore = current != null
+            restore = current != null && !pageFailed && recovery.allow(SystemClock.elapsedRealtime())
+            if (current != null && !restore) pageFailed = true
             return
         }
         restore = false
@@ -405,6 +450,8 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun lock() {
+        authenticated = false
+        closeMockup()
         generation++
         cancelPair()
         connection?.cancel()
@@ -585,10 +632,23 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     history.save(current ?: return, 0, items)
                 }
             }
+            "live.error" -> {
+                if (current?.id == id && data.optLong("token") == pageRevision) {
+                    pageFailed = true
+                    detailLoading = false
+                }
+            }
             "live.page" -> {
                 val chat = current ?: return
                 if (live && id == chat.id && data.optLong("token") == pageRevision) {
-                    applyPage(chat, tab, data.get("result"), data.optBoolean("commit"))
+                    try {
+                        applyPage(chat, tab, data.get("result"), data.optBoolean("commit"))
+                        pageFailed = false
+                    } catch (_: IllegalArgumentException) {
+                        pageFailed = true
+                    } catch (_: org.json.JSONException) {
+                        pageFailed = true
+                    }
                     detailLoading = false
                 }
             }
@@ -804,6 +864,10 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun select(chat: Chat?, page: Int = 0) {
+        closeMockup()
+        previewTitle = ""
+        recovery.reset()
+        pageFailed = false
         if (online && live && chat == null && current != null) viewModelScope.launch {
             try { call("mobile.leave") } catch (e: Exception) { report(e) }
         }
@@ -828,7 +892,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
 
     fun loadPage() {
         val chat = current ?: return
-        if (!online || !ready || detail?.isActive == true) return
+        if (!online || !ready || pageFailed || detail?.isActive == true) return
         val page = tab
         val version = ++pageRevision
         if (page == 0 && lastChat != chat.id) {
@@ -855,6 +919,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
                     ensureActive()
                     if (!live && version == pageRevision) applyPage(chat, page, response, true)
                 } catch (e: Exception) {
+                    if (online && version == pageRevision && (e !is CancellationException || e is TimeoutCancellationException)) pageFailed = true
                     report(e)
                 } finally {
                     if (version == pageRevision) detailLoading = false
@@ -867,6 +932,7 @@ internal class RailModel(app: Application) : AndroidViewModel(app) {
             when (page) {
                 0 -> {
                     val r = response as JSONObject
+                    previewTitle = r.optString("mockup")
                     val updated = summary(r.getJSONObject("summary"), chat.space)
                     update(updated)
                     ask = if (directPrompts) readAsk(r, updated.callId) else null
